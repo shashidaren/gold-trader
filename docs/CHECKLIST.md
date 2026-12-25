@@ -31,9 +31,9 @@ open items that are explicitly unverified._
 
 | Item | State | Evidence |
 |---|---|---|
-| Branch / HEAD (server) | `main` @ `71dd7ad` (clean tree) | server-check §0, gate run 2026-12-25 19:34 MYT |
-| Work branch (sandbox) | `arena/aed119f2-gold-trader` — `759a3d9` B2 fix, **not yet pulled on the server** | `git log` this checkout |
-| Gate baseline | server `PASS=26 WARN=5 FAIL=0`, 30 tests (19:34 MYT) | `docs/BASELINE.md` §2 |
+| Branch / HEAD (server) | `arena/aed119f2-gold-trader` @ `3bbd6d6` (clean tree) | server-check §0, gate 2026-12-25 19:40 MYT |
+| Gate baseline | server `PASS=27 WARN=4 FAIL=0`, **39 tests** (19:40 MYT) | `docs/BASELINE.md` §2 — previous: 26/5/0, 30 tests |
+| B2 at runtime | ⚠️ **source fixed, bridge process not restarted** (`--no-restart`) — old `/close` still in memory | see BASELINE §4 "Outstanding" |
 | Safety posture | `DRY_RUN=true`, `TRADING_ENABLED=false`, **mock bridge**, `term_trade_allowed=False` | `.env` + bridge `/health` |
 | Account (mock) | PUPrime-Live 4 - Hedge, balance/margin `283.35`, lev 500 | bridge health |
 | Services | bridge + dashboard `active (enabled)` | server-check §2 |
@@ -42,8 +42,7 @@ open items that are explicitly unverified._
 | Auth token | **SET** in `/opt/gold-trader/.env` (value known only on server) | grep count = 1, server-check §1 |
 | B1 code deployed | ✅ dashboard restarted on B1 code; server curl `/api/health` (no header) → `{"error":"unauthorized"}` | step-3 curls after restart |
 | Frontend token acceptance | ❓ **UNVERIFIED — header shows `undefined`** (see §3 P0-1) | user screenshot/text |
-| Tests (server) | **30 passed** at `71dd7ad` *with* token in `.env` | server-check §8 |
-| Tests after pull | expect **39 passed** (30 + 9 B2 regressions) | sandbox run at `759a3d9` |
+| Tests (server) | **39 passed** at `3bbd6d6` *with* token in `.env` | server-check §8, 19:40 MYT |
 | Telegram | configured; live test **sent OK** (`@Systematic_trade_bot`) ×3 runs | server-check §5 |
 | Front door | `trade.linuxconsulting.my` given by user; screenshot shows `http://trader.linuxconsulting.my` ("Not secure") — **topology unresolved** (§3 P0-2) | user input + screenshot |
 | State file | `/opt/gold-trader/data/engine_state.json` fresh | server-check §4e |
@@ -175,6 +174,7 @@ docstrings. Wire a real calendar source + gate, or consciously accept display-on
 - [ ] P0-1 frontend token acceptance proven (header shows real values on phone)
 - [ ] P0-2 front door decided + HTTPS + auth (proxy and/or app token) proven externally
 - [x] P0-3 bridge `/close` fixed in code (`759a3d9`, 9 tests) — pending server pull
+- [ ] P0-3 **restart `gold-trader-bridge`** so the running process loads the fix, then gate
 - [ ] P0-3 demo-test BUY and SELL closes (+`/modify`) against real MT5
 - [ ] P1 daily-cap semantics decided (realized-only vs floating-inclusive)
 - [ ] MT5 open, `term_trade_allowed=True`, spec re-verified (§3b PASS expected)
@@ -207,12 +207,10 @@ DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-
 2. Server: gate as-is **before** pulling anything, and diff it against
    `docs/BASELINE.md` §2 — this is the "did the last session break something"
    check. Expect unchanged `PASS=26 WARN=5 FAIL=0`, 30 tests.
-3. Pull this branch (`./deploy/update.sh arena/aed119f2-gold-trader
-   --no-restart` for B2 — the bridge only changes on restart of
-   `gold-trader-bridge`, and `DRY_RUN=true` still blocks every deal), then gate
-   again. Expected: `PASS=27 WARN=4 FAIL=0`, **39 tests**, and §6 line becomes
-   `[PASS] B2 pattern not found in bridge /close`. Anything worse → revert the
-   pull (`git reset --hard 71dd7ad`) before doing anything else.
+3. ~~Pull + gate~~ **done 19:40 MYT**: `PASS=27 WARN=4 FAIL=0`, 39 tests — exactly
+   as predicted, nothing worse. Next: `sudo systemctl restart gold-trader-bridge`
+   (only the bridge changed; dashboard can stay up), gate again, expect the same
+   numbers. If a gate ever gets worse: `git reset --hard <previous HEAD>` + restart.
 4. Server: P0-1 curl-with-header diagnostic; report which branch of the decision tree.
 5. Browser: clear `goldTraderToken`, reload, re-enter token; confirm header shows
    `DRY_RUN=true · TRADING_ENABLED=false · XAUUSD.s · magic 37571431`.
