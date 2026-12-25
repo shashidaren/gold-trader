@@ -34,13 +34,36 @@ Note: the units' `Environment=DRY_RUN=true` lines override `.env` for these
 two keys — planned on purpose. To go live Monday you must edit BOTH the unit
 (and re-run daemon-reload) and `.env`. That friction is intentional.
 
-## 3. Phone access (never expose 8000 raw)
+## 3. Phone access — via https://trade.linuxconsulting.my (actual front door)
+Your domain fronts the dashboard (reverse proxy/tunnel → dashboard :8000).
+The uvicorn bind must match where the proxy runs:
+- proxy/tunnel **on the trader** → bind `127.0.0.1`, proxy targets `http://127.0.0.1:8000` (LAN bind not needed)
+- proxy **elsewhere** (router/other host forwards domain → trader LAN IP) → LAN bind is expected; firewall-restrict :8000 to the proxy source if possible, and never port-forward :8000 itself
+
+Either way the domain is a **public front door**. Before Monday live, auth
+must cover *every* path, in this order of speed:
+1. **Proxy-level auth** (Cloudflare Access, or nginx/Caddy basic auth) —
+   fastest containment; covers `/control/*` and `/ws/live` too. Recommended.
+2. **App token auth** — B1 fix pending: today only `/api/*` is guarded and
+   the frontend has no token entry. Setting `DASHBOARD_AUTH_TOKEN` alone is
+   NOT sufficient (and breaks the UI) until B1 is fixed.
+
+Identify the front door on the trader:
 ```bash
-ssh -L 8000:127.0.0.1:8000 root@trader   # from phone/laptop SSH client
-# then open http://127.0.0.1:8000  in the phone browser
+ss -ltnp | grep -E ':(80|443|8000) '
+ps aux | grep -E 'nginx|caddy|cloudflared|traefik' | grep -v grep
+dig +short trade.linuxconsulting.my
 ```
-Firewall/LAN: keep `APP_HOST=127.0.0.1`. Only use a reverse proxy if you also
-set `DASHBOARD_AUTH_TOKEN` in `.env`.
+Probe it from the checklist (section 4f; 401/403/redirect = auth layer
+present, unauthenticated 200 = FAIL):
+```bash
+DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh
+# or add DASH_PUBLIC_URL=https://trade.linuxconsulting.my to /opt/gold-trader/.env
+```
+Fallback access (never expose 8000 raw beyond the proxy above):
+```bash
+ssh -L 8000:127.0.0.1:8000 root@trader   # then http://127.0.0.1:8000 in the phone browser
+```
 
 ## 4. Monday live switch (checklist — do NOT rush)
 0. **Mandatory pre-change gate — run this before ANY further change**

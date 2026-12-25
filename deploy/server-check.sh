@@ -294,6 +294,38 @@ else
   warn "state file not found at $STATE_FILE (created on first dashboard start)"
 fi
 
+# ------------------------------------------------------------ 4f. public URL
+sect "4f. Public URL probe (opt-in via DASH_PUBLIC_URL)"
+PUB_URL="${DASH_PUBLIC_URL:-$(env_get DASH_PUBLIC_URL)}"
+if [[ -z "$PUB_URL" ]]; then
+  info "skipped — set DASH_PUBLIC_URL=https://trade.linuxconsulting.my in the env file (or shell env) to enable"
+else
+  PUB_URL="${PUB_URL%/}"
+  info "probing $PUB_URL (read-only GETs, deliberately WITHOUT auth header)"
+  http_get "$PUB_URL/"
+  case "$HTTP_CODE" in
+    200) case "$BODY" in
+           *XAUUSD*) ok "public root serves the dashboard (HTTP 200)" ;;
+           *) warn "public root HTTP 200 but body is not recognisable dashboard HTML" ;;
+         esac ;;
+    301|302|307|403) ok "public root HTTP $HTTP_CODE — proxy auth/redirect layer present" ;;
+    000) warn "public root unreachable from this host (HTTP 000) — may be hairpin-DNS; retest from outside the LAN" ;;
+    *) warn "public root HTTP $HTTP_CODE" ;;
+  esac
+  http_get "$PUB_URL/api/health"
+  case "$HTTP_CODE" in
+    401) ok "public /api/health requires auth (401 without token)" ;;
+    301|302|307|403) ok "public /api/health HTTP $HTTP_CODE — proxy auth layer present" ;;
+    200) if [[ -n "$AUTH_TOKEN" ]]; then
+           bad "public /api/health returned 200 WITHOUT token although DASHBOARD_AUTH_TOKEN is set (proxy stripping/path mismatch?)"
+         else
+           bad "public /api/health is UNAUTHENTICATED (200, no token set) — state exposed and /api/arm callable by anyone who finds the URL"
+         fi ;;
+    000) warn "public /api/health unreachable from this host (HTTP 000) — retest from outside the LAN" ;;
+    *) warn "public /api/health HTTP $HTTP_CODE" ;;
+  esac
+fi
+
 # ------------------------------------------------------------ 5. telegram
 sect "5. Telegram (config only unless --telegram-test)"
 TG_TOK="$(env_get TELEGRAM_BOT_TOKEN)"; TG_CHAT="$(env_get TELEGRAM_CHAT_ID)"
