@@ -92,7 +92,7 @@ auth_args=(); [[ -n "$AUTH_TOKEN" ]] && auth_args=(-H "x-auth-token: $AUTH_TOKEN
 # checks below still run; section 2 separately judges whether that bind is OK.
 DASH_NOTE=""
 if [[ -z "$DASH_URL_EXPLICIT" ]]; then
-  DASH_PORT="$(printf '%s' "$DASH_URL" | sed -E 's|.*:([0-9]+)(/.*)?$|\1')"
+  DASH_PORT="$(printf '%s' "$DASH_URL" | sed -E 's|.*:([0-9]+)(/.*)?$|\1|')"
   [[ "$DASH_PORT" =~ ^[0-9]+$ ]] || DASH_PORT=8000
   if ! curl -s --max-time 3 -o /dev/null "$DASH_URL/healthz" 2>/dev/null; then
     if command -v ss >/dev/null 2>&1; then

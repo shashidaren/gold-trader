@@ -80,10 +80,14 @@ ssh -L 8000:127.0.0.1:8000 root@trader   # then http://127.0.0.1:8000 in the pho
    # (.env secrets are only ever shown as SET/empty, never printed)
    ```
    Proceed only with **0 FAILs** (document any [WARN] you consciously accept).
-   Known actual result 2026-12-25: the trader dashboard was bound to its LAN
-   IP (`192.168.0.152:8000`) with no auth token — loopback checks fail and
-   the bind itself is a [FAIL] in §2. Fix: rebind to `127.0.0.1` + SSH tunnel
-   (recommended), or keep LAN only *after* the B1 auth fix and a set token.
+   Known actual results 2026-12-25 (trader): first run found the dashboard
+   bound to its LAN IP (`192.168.0.152:8000`) with no token (bind FAIL,
+   loopback checks 000); after rebinding the unit to `--host 127.0.0.1` the
+   gate passes **25 PASS / 0 FAIL** (Telegram live test OK, 26 tests OK).
+   §4f public probe from the host returned HTTP 000 (hairpin-DNS — the
+   trader cannot reach its own public domain), so the front-door topology
+   still needs confirming from outside the LAN: if the proxy is external
+   it must reach a LAN bind, if it runs on the trader loopback is correct.
    Both scripts autodetect a LAN bind so checks still run either way.
 1. MT5 open, markets live, `term_trade_allowed=True`, XAUUSD.s spec unchanged.
 2. MT5 History: confirm real `.s` commission/swap → update

@@ -79,7 +79,7 @@ command -v curl >/dev/null || die "curl not found"
 # posture / ACTIVE_GRID safety checks below actually run instead of skipping.
 if [[ -z "$DASH_URL_EXPLICIT" ]]; then
   if ! curl -s --max-time 3 -o /dev/null "$DASH_URL/healthz" 2>/dev/null; then
-    DP="$(printf '%s' "$DASH_URL" | sed -E 's|.*:([0-9]+)(/.*)?$|\1')"
+    DP="$(printf '%s' "$DASH_URL" | sed -E 's|.*:([0-9]+)(/.*)?$|\1|')"
     if command -v ss >/dev/null 2>&1; then
       BIND_IP="$(ss -ltn 2>/dev/null | awk -v pp=":$DP" '$4 ~ pp"$" {print $4}' | head -1 | sed -E 's/:([0-9]+)$//' | tr -d '[]')"
       if [[ -n "$BIND_IP" && "$BIND_IP" != "127.0.0.1" && "$BIND_IP" != "0.0.0.0" && "$BIND_IP" != "*" && "$BIND_IP" != "::" ]]; then
