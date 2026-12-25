@@ -92,11 +92,11 @@ auth_args=(); [[ -n "$AUTH_TOKEN" ]] && auth_args=(-H "x-auth-token: $AUTH_TOKEN
 # checks below still run; section 2 separately judges whether that bind is OK.
 DASH_NOTE=""
 if [[ -z "$DASH_URL_EXPLICIT" ]]; then
-  DASH_PORT="$(printf '%s' "$DASH_URL" | sed -E 's|.*:([0-9]+)(/.*)?$|\1|')"
+  DASH_PORT="$(printf '%s' "$DASH_URL" | sed -E 's|.*:([0-9]+)(/.*)?$|\1|' || true)"
   [[ "$DASH_PORT" =~ ^[0-9]+$ ]] || DASH_PORT=8000
   if ! curl -s --max-time 3 -o /dev/null "$DASH_URL/healthz" 2>/dev/null; then
     if command -v ss >/dev/null 2>&1; then
-      BIND_DETECT="$(ss -ltn 2>/dev/null | awk -v p=":$DASH_PORT" '$4 ~ p"$" {print $4}' | head -1)"
+      BIND_DETECT="$(ss -ltn 2>/dev/null | awk -v p=":$DASH_PORT" '$4 ~ p"$" {print $4}' | head -1 || true)"
       BIND_IP="$(printf '%s' "$BIND_DETECT" | sed -E 's/:([0-9]+)$//' | tr -d '[]')"
       if [[ -n "$BIND_IP" && "$BIND_IP" != "127.0.0.1" && "$BIND_IP" != "0.0.0.0" && "$BIND_IP" != "*" && "$BIND_IP" != "::" ]]; then
         DASH_NOTE="loopback dashboard unreachable; autodetected bind $BIND_DETECT — using http://$BIND_IP:$DASH_PORT for checks (bind itself judged in section 2)"
