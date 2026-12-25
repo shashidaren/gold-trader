@@ -43,6 +43,7 @@ from src.engine.risk import (basket_net_pnl, compute_sl_distance,
                              exit_commission, required_margin,
                              spread_cost_usd)
 from src.engine.state import reconcile, save_state
+from src.engine.watchdog import is_market_open
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ PAUSED = "PAUSED"
 STOPPED = "STOPPED"
 
 MAX_EVENTS = 25
+WATCHDOG_HEALTH_INTERVAL_S = 15.0   # bridge /health poll (tick age is per tick)
 
 
 def tick_age_seconds(tick: dict | None) -> float:
@@ -81,6 +83,8 @@ class GridManager:
         self._last_tick: dict | None = None   # for protective exits when stale
         self._atr_cache: tuple[float, float | None] = (0.0, None)  # (ts, atr)
         self._fp: str = ""                    # persisted-state fingerprint
+        self._health_checked_at = float("-inf")  # watchdog health poll clock
+        self._bridge_down = False             # last watchdog health verdict
         self._ensure_state()
 
     # ------------------------------------------------------------------ state
@@ -328,15 +332,54 @@ class GridManager:
             if f.get("ticket") == p.get("ticket"):
                 f["sl"] = sl_price
 
+    # ------------------------------------------------------------- watchdog
+    def _watchdog_checks(self, px: dict, now: float | None = None) -> None:
+        """Telegram watchdog wiring (T1). Gated to market hours via
+        is_market_open (Mon-Fri MYT, holidays, rollover). Bridge health is
+        polled every WATCHDOG_HEALTH_INTERVAL_S; tick age is checked each
+        tick, but skipped while the bridge is down (one fault, one alert).
+        Per-type cooldowns and the single RECOVERED live in the watchdog and
+        notifier. Never raises — alerts must never break management."""
+        wd = self.watchdog
+        if wd is None or not is_market_open():
+            return
+        try:
+            now = time.monotonic() if now is None else now
+            if now - self._health_checked_at >= WATCHDOG_HEALTH_INTERVAL_S:
+                self._health_checked_at = now
+                try:
+                    health = self.bridge.health() if self.bridge else None
+                except Exception:
+                    health = None
+                wd.check_health(health)
+                self._bridge_down = (health is None
+                                     or not health.get("initialized")
+                                     or not health.get("connected"))
+            if not self._bridge_down:
+                wd.check_tick(px.get("tick_age_s", 9999.0))
+        except Exception:
+            log.exception("watchdog checks failed (ignored)")
+
     # ------------------------------------------------------------ protective
+    def _day_total_pnl(self, positions: list[dict]) -> tuple[float, float, float]:
+        """(realized, floating, total) day P&L, fee-aware. Floating is the
+        open managed basket's net P&L after estimated exit commission."""
+        realized = float(self.state.get("daily_pnl_usd", 0.0))
+        floating = (basket_net_pnl(positions, self.s.est_comm_per_lot_side_usd)
+                    if positions else 0.0)
+        return realized, floating, realized + floating
+
     def _check_daily_cap(self, positions: list[dict]) -> list[dict]:
-        """Hard Daily Loss Cap on REALIZED day P&L — runs every tick, open
-        basket or not. Breach: close everything, breaker on, STOPPED, re-entry
-        blocked until the next UTC day. Protective: never gated (rule 2)."""
+        """Hard Daily Loss Cap on TOTAL day loss = realized day P&L + floating
+        basket net P&L (fee-aware). Runs every tick, open basket or not.
+        Breach: close everything, breaker on, STOPPED, re-entry blocked until
+        the next UTC day. Protective: never gated (rule 2) — closing here
+        bypasses the paused / spread / stale entry gates by design."""
         st = self.state
         if st.get("circuit_breaker"):
             return positions
-        if float(st.get("daily_pnl_usd", 0.0)) > -self.s.daily_loss_cap_usd + 1e-9:
+        realized, floating, total = self._day_total_pnl(positions)
+        if total > -self.s.daily_loss_cap_usd + 1e-9:
             return positions
         if positions:
             self._close_all(positions, "daily_loss_cap")
@@ -347,7 +390,8 @@ class GridManager:
         st["status"] = STOPPED
         self._event("circuit_breaker_tripped",
                     f"Daily loss cap ${self.s.daily_loss_cap_usd:.2f} hit "
-                    f"(realized {st['daily_pnl_usd']:+.2f}) — all closed, "
+                    f"(total {total:+.2f} = realized {realized:+.2f} + "
+                    f"floating {floating:+.2f}) — all closed, "
                     f"entries stopped for today")
         return positions
 
@@ -725,9 +769,12 @@ class GridManager:
             positions = self._positions()
             self._mark_paper(px)
 
-            # 1) Protective exits FIRST — never gated (rule 2).
-            positions = self._check_daily_cap(positions)
+            # 1) Protective exits FIRST — never gated (rule 2). Basket SL
+            #    runs before the day cap so its reason label stays correct;
+            #    the cap then judges total day loss (realized + floating).
             positions = self._protect(px, positions)
+            positions = self._check_daily_cap(positions)
+            self._watchdog_checks(px)
             # Basket finished? -> complete + IDLE (and NEVER re-open L1
             # automatically — that would be a blind re-entry; rule 1).
             grid = st.get("grid")
@@ -772,6 +819,8 @@ class GridManager:
                     positions, self.s.est_comm_per_lot_side_usd), 2),
                 "basket_sl_usd": self.s.basket_sl_usd,
                 "daily_pnl_usd": st.get("daily_pnl_usd", 0.0),
+                "daily_total_pnl_usd": round(
+                    self._day_total_pnl(positions)[2], 2),
                 "daily_loss_cap_usd": self.s.daily_loss_cap_usd,
                 "circuit_breaker": bool(st.get("circuit_breaker")),
                 "paused": bool(st.get("paused")),
