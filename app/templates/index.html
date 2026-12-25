@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XAUUSD.s Range-Grid Dashboard</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>🥇 XAUUSD.s Grid</h1>
+  <div id="hdr-meta">Loading…</div>
+  <div id="macro-banner" class="banner">Macro: —</div>
+  <div id="dry-banner" class="banner warn">DRY RUN — simulation only · No live orders</div>
+</header>
+
+<main>
+  <section class="card" id="market-card">
+    <h2>Live Market</h2>
+    <div class="grid2">
+      <div>Bid <strong id="bid">—</strong></div>
+      <div>Ask <strong id="ask">—</strong></div>
+      <div>Spread <strong id="spread">—</strong> pts</div>
+      <div>ATR(14,M5) <strong id="atr">—</strong></div>
+      <div>Tick age <strong id="tickage">—</strong>s</div>
+      <div>Net P&amp;L (after fees) <strong id="netpnl">—</strong></div>
+    </div>
+    <div id="conn">Bridge: connecting…</div>
+  </section>
+
+  <section class="card">
+    <h2>1 · Enter your signal range</h2>
+    <label>Direction preview
+      <select id="direction"><option>BUY</option><option>SELL</option></select>
+    </label>
+    <label>Range low (e.g. 3630) <input id="range_low" type="number" step="0.01" value="3630"></label>
+    <label>Range high (e.g. 3650) <input id="range_high" type="number" step="0.01" value="3650"></label>
+    <label>Entry price (optional, blank = mid) <input id="entry_price" type="number" step="0.01" placeholder="auto"></label>
+    <label>Volume per layer <input id="volume" type="number" step="0.01" value="0.01" min="0.01" max="0.01" readonly></label>
+    <p class="hint">Flat 0.01 · Max 3 layers · No martingale. Step $3.00 (300pts).</p>
+    <button id="btn-preview" class="btn secondary">Preview risk</button>
+    <div id="preview" class="preview">—</div>
+  </section>
+
+  <section class="card">
+    <h2>2 · Arm grid (explicit click required)</h2>
+    <p class="hint">Nothing enters before you click. In DRY RUN this only simulates.</p>
+    <div class="row">
+      <button id="btn-buy" class="btn buy">🟢 ARM BUY GRID</button>
+      <button id="btn-sell" class="btn sell">🔴 ARM SELL GRID</button>
+    </div>
+    <div id="arm-result" class="result"></div>
+    <div id="armed-box" class="preview"></div>
+  </section>
+
+  <section class="card">
+    <h2>3 · Controls</h2>
+    <div class="row">
+      <button id="btn-pause" class="btn secondary">⏸ Pause / Resume Entries</button>
+      <button id="btn-stop" class="btn danger">⛔ Stop All</button>
+    </div>
+    <p class="hint">Pause blocks new L1/L2/L3 only. Stop All persists TRADING_ENABLED=false; closing needs confirmation and only touches magic 37571431.</p>
+    <div id="control-result" class="result"></div>
+  </section>
+
+  <section class="card">
+    <h2>Positions (magic-scoped)</h2>
+    <div id="positions">—</div>
+  </section>
+
+  <section class="card">
+    <h2>🧪 Dry-run scenarios</h2>
+    <p class="hint">Simulate best / worst case while markets closed.</p>
+    <div class="row wrap">
+      <button class="btn secondary scen" data-scen="best">Best: trend → TP1/TP2/trail</button>
+      <button class="btn secondary scen" data-scen="worst">Worst: $120 spike → SL/caps</button>
+      <button class="btn secondary scen" data-scen="spread">Spread spike 150pts</button>
+      <button class="btn secondary scen" data-scen="stale">Stale tick 60s</button>
+    </div>
+    <div id="scen-result" class="preview"></div>
+  </section>
+</main>
+
+<footer>
+  <small>127.0.0.1 only · Access via SSH tunnel: <code>ssh -L 8000:127.0.0.1:8000 root@trader</code> · MYT = Asia/Kuala_Lumpur</small>
+</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

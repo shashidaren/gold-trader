@@ -1,0 +1,1 @@
+"""Gold Trader engine package."""

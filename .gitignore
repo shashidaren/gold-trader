@@ -4,3 +4,5 @@
 *.log
 venv/
 __pycache__/
+data/*.json
+.pytest_cache/

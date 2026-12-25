@@ -1,0 +1,22 @@
+# Gold Trader dashboard (FastAPI) — binds 127.0.0.1 ONLY.
+# Phone access: ssh -L 8000:127.0.0.1:8000 root@trader  ->  http://127.0.0.1:8000
+# Install: see docs/deployment.md
+[Unit]
+Description=Gold Trader XAUUSD.s Dashboard (FastAPI, dry-run safe)
+After=network.target gold-trader-bridge.service
+Wants=gold-trader-bridge.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/gold-trader/app
+EnvironmentFile=/opt/gold-trader/.env
+ExecStart=/opt/gold-trader/app/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+# Safety: never let a restart silently flip live trading on.
+Environment=DRY_RUN=true
+Environment=TRADING_ENABLED=false
+
+[Install]
+WantedBy=multi-user.target
