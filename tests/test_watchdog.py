@@ -178,13 +178,14 @@ def test_manager_skips_tick_check_while_bridge_down(tmp_path, monkeypatch):
     assert spy.tick_calls == []                           # one fault, one alert
 
 
-def test_manager_watchdog_silent_when_market_closed(tmp_path, monkeypatch):
+def test_manager_health_polled_outside_hours_tick_not(tmp_path, monkeypatch):
+    # Process/bridge health alerts fire around the clock; tick staleness does not.
     monkeypatch.setattr("src.engine.manager.is_market_open", lambda *a: False)
     spy = _Spy()
-    spy.health_result = None
     m, st = _mgr(tmp_path, spy)
     m._watchdog_checks({"tick_age_s": 9999.0}, now=1000.0)
-    assert spy.health_calls == 0 and spy.tick_calls == []
+    assert spy.health_calls == 1
+    assert spy.tick_calls == []
 
 
 def test_manager_watchdog_exception_never_breaks_tick(tmp_path, monkeypatch):
@@ -197,3 +198,21 @@ def test_manager_watchdog_exception_never_breaks_tick(tmp_path, monkeypatch):
     m, st = _mgr(tmp_path, _Boom())
     res = m.tick()                                        # must not raise
     assert isinstance(res, dict)
+
+
+# ----------------------------- health alerts run outside market hours (item 3)
+def test_disconnect_alerts_outside_market_hours(tmp_path, sent, monkeypatch):
+    monkeypatch.setattr("src.engine.watchdog.is_market_open", lambda *a: False)
+    w = Watchdog(_settings(tmp_path))
+    assert w.check_health({"initialized": True, "connected": False}) == ["mt5_disconnected"]
+    assert w.check_health(None) == ["mt5_init_failed"]    # bridge down at night
+    assert _kinds(sent) == ["mt5_disconnected", "mt5_init_failed"]  # 2 types, 1 each
+
+
+def test_recovery_outside_market_hours_is_single(tmp_path, sent, monkeypatch):
+    monkeypatch.setattr("src.engine.watchdog.is_market_open", lambda *a: False)
+    w = Watchdog(_settings(tmp_path))
+    w.check_health(None)
+    assert w.check_health({"initialized": True, "connected": True}) == ["RECOVERED"]
+    assert w.check_health({"initialized": True, "connected": True}) == []
+    assert _kinds(sent).count("RECOVERED") == 1

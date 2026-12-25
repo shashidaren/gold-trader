@@ -334,14 +334,17 @@ class GridManager:
 
     # ------------------------------------------------------------- watchdog
     def _watchdog_checks(self, px: dict, now: float | None = None) -> None:
-        """Telegram watchdog wiring (T1). Gated to market hours via
-        is_market_open (Mon-Fri MYT, holidays, rollover). Bridge health is
-        polled every WATCHDOG_HEALTH_INTERVAL_S; tick age is checked each
-        tick, but skipped while the bridge is down (one fault, one alert).
+        """Telegram watchdog wiring (T1).
+
+        * Bridge/MT5 health: polled every WATCHDOG_HEALTH_INTERVAL_S around
+          the clock — a process outage must alert even outside market hours.
+        * Tick staleness: checked each tick, but only inside market hours
+          (check_tick gates on is_market_open), and skipped while the bridge
+          is down so one outage produces one alert.
         Per-type cooldowns and the single RECOVERED live in the watchdog and
         notifier. Never raises — alerts must never break management."""
         wd = self.watchdog
-        if wd is None or not is_market_open():
+        if wd is None:
             return
         try:
             now = time.monotonic() if now is None else now
@@ -355,7 +358,7 @@ class GridManager:
                 self._bridge_down = (health is None
                                      or not health.get("initialized")
                                      or not health.get("connected"))
-            if not self._bridge_down:
+            if not self._bridge_down and is_market_open():
                 wd.check_tick(px.get("tick_age_s", 9999.0))
         except Exception:
             log.exception("watchdog checks failed (ignored)")

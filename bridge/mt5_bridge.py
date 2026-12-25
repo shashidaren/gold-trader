@@ -95,7 +95,7 @@ def _mock_health() -> dict:
         "account_server": "PUPrime-Live 4 - Hedge",
         "balance": 283.35, "equity": 283.35,
         "free_margin": 283.35, "leverage": 500,
-        "term_trade_allowed": False,  # holiday posture
+        "trade_allowed": False, "term_trade_allowed": False,  # holiday posture
         "mock": True, "dry_run": DRY_RUN,
     }
 
@@ -230,14 +230,21 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/health":
                 ti = mt5.terminal_info()
                 ai = mt5.account_info()
+                # initialized = the MT5 terminal answered (process/bridge
+                # health). trade_allowed is a MARKET/CONFIG state (Algo
+                # Trading switch, holiday, closed session); it is reported
+                # separately and must never be folded into `initialized`,
+                # or a closed market reads as an init failure.
+                trade_ok = bool(getattr(ti, "trade_allowed", False)) if ti else False
                 return self._send(200, {
-                    "initialized": bool(ti and ti._asdict().get("trade_allowed", True)),
-                    "connected": bool(ti and ti.connected),
+                    "initialized": ti is not None,
+                    "connected": bool(getattr(ti, "connected", False)) if ti else False,
+                    "trade_allowed": trade_ok,
+                    "term_trade_allowed": trade_ok,
                     "account_server": ai.server if ai else "",
                     "balance": ai.balance if ai else 0.0,
                     "free_margin": ai.margin_free if ai else 0.0,
                     "leverage": ai.leverage if ai else 500,
-                    "term_trade_allowed": bool(ti.trade_allowed) if ti else False,
                 })
             if path == "/tick":
                 t = mt5.symbol_info_tick(qs.get("symbol", [SYMBOL])[0])
