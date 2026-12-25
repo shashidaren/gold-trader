@@ -45,10 +45,13 @@ must cover *every* path, in this order of speed:
 1. **Proxy-level auth** (Cloudflare Access, or nginx/Caddy basic auth) —
    fastest containment; covers `/control/*` and `/ws/live` too. Recommended.
 2. **App token auth (B1 fixed in code)** — middleware is now default-deny:
-   with `DASHBOARD_AUTH_TOKEN` set in `.env` (+ dashboard restart), every
-   path except the page shell, `/static/*` and `/healthz` requires the
-   token (`x-auth-token` header, Bearer, or `?token=` for `/ws/live`).
-   The browser prompts once on 401 and remembers it (localStorage).
+   with `DASHBOARD_PASSWORD` (browser login page) and/or `DASHBOARD_AUTH_TOKEN`
+   (scripts) set in `.env` (+ dashboard restart), every
+   path except the page shell, `/login`, `/logout`, `/static/*` and
+   `/healthz` requires a credential: either an HttpOnly session cookie
+   from the password login page, or the token (`x-auth-token` header /
+   Bearer / `?token=` for `/ws/live`). Nothing is stored in
+   localStorage and there is no browser prompt.
    Keep proxy auth too if your front door offers it (defence in depth).
 
 Identify the front door on the trader:

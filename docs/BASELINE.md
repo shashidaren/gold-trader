@@ -141,6 +141,8 @@ with the real command from §1.
 
 | 2026-12-25 | `cf615d4` | **merged** PR #4 → `main` (merge commit, no code change) | none — docs/refs only | `main` = `759a3d9`+`3bbd6d6`+`86b47d7`; gate numbers must stay `PASS=27 WARN=4 FAIL=0`, 39 tests |
 
+| 2026-12-25 | _(this branch)_ | **#2** password login + HttpOnly session cookie (`DASHBOARD_PASSWORD`); token kept for scripts; `app.js` prompt loop removed; gate script logs in with the password | totals unchanged (`27/4/0` server, `24/6` sandbox); pytest 39 → **52** | sandbox token mode `24/6/0` 52 passed · sandbox password mode `24/6/0` 52 passed (only §1 wording differs) · server: pending your pull |
+
 ### Outstanding after row #1 — only the bridge restart
 
 `--no-restart` updated the checkout but **not** the running bridge process: the

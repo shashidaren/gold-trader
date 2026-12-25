@@ -1,14 +1,26 @@
 const $ = id => document.getElementById(id);
-const TOKEN_KEY='goldTraderToken';
-let tokenPromptDismissed=false;
-async function j(url, opts={}, retry=true){
+// Auth is a server-side session cookie (set by POST /login). Nothing secret
+// is kept here — no token in localStorage, no prompt() (unusable on phones,
+// and it re-prompted every poll tick when the value was rejected).
+let sessionLost=false;
+let pollTimer=null;
+function authBanner(msg){
+  const b=$('grid-banner');
+  if(!b) return;
+  b.className='banner imminent';
+  b.textContent='🔒 '+msg;
+}
+async function j(url, opts={}){
   const headers={'Content-Type':'application/json',...(opts.headers||{})};
-  const tok=localStorage.getItem(TOKEN_KEY); if(tok) headers['x-auth-token']=tok;
-  const r=await fetch(url,{...opts,headers});
-  if(r.status===401 && retry && !tokenPromptDismissed){
-    const entered=prompt('Dashboard auth token required (DASHBOARD_AUTH_TOKEN on server):');
-    if(entered){ localStorage.setItem(TOKEN_KEY, entered.trim()); return j(url, opts, false); }
-    tokenPromptDismissed=true;  // don't nag every poll tick this session
+  const r=await fetch(url,{...opts,headers,credentials:'same-origin'});
+  if(r.status===401){
+    if(!sessionLost){
+      sessionLost=true;
+      authBanner('Not signed in (session expired) — reload the page and sign in again.');
+      if(pollTimer){ clearInterval(pollTimer); pollTimer=null; }
+      const meta=$('hdr-meta'); if(meta) meta.textContent='SIGNED OUT';
+    }
+    return {error:'unauthorized'};
   }
   return r.json();
 }
@@ -22,6 +34,7 @@ const GRID_BANNER_CLASS = {
 async function refresh(){
   try{
     const h = await j('/api/health');
+    if(h.error){ authBanner('Not signed in — reload the page and sign in again.'); return; }
     $('hdr-meta').textContent = `DRY_RUN=${h.dry_run} · TRADING_ENABLED=${h.trading_enabled} · ${h.symbol} · magic ${h.magic}`;
     $('dry-banner').style.display = h.dry_run ? '' : 'none';
     const t = await j('/api/tick');
@@ -72,6 +85,7 @@ async function doPreview(){
   const body={direction:$('direction').value, range_low:+$('range_low').value, range_high:+$('range_high').value,
     entry_price:$('entry_price').value?+$('entry_price').value:null, volume:+$('volume').value};
   const r=await j('/api/preview',{method:'POST',body:JSON.stringify(body)});
+  if(r.error){ $('preview').textContent='Not signed in — reload and sign in again.'; return r; }
   $('preview').textContent=
 `Live entry-side price ${r.live_entry_price}  (in range: ${r.in_range ? 'YES' : 'NO'})
 ${r.entry_note}
@@ -143,4 +157,4 @@ document.querySelectorAll('.scen').forEach(b=>b.onclick=async()=>{
   refresh();
 });
 ['direction','range_low','range_high','entry_price'].forEach(id=>$(id).addEventListener('change',doPreview));
-refresh(); doPreview(); setInterval(refresh,1000);
+refresh(); doPreview(); pollTimer=setInterval(refresh,1000);

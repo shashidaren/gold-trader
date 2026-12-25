@@ -40,9 +40,10 @@ open items that are explicitly unverified._
 | Services | bridge + dashboard `active (enabled)` | server-check §2 |
 | Dashboard bind | **`192.168.0.152:8000`** (LAN, in installed unit `ExecStart`) | `systemctl cat`, `ss` — needed by external front door, see §3 P0-2 |
 | `APP_HOST` in `.env` | `127.0.0.1` — **informational only, misleading**; actual bind is uvicorn `--host` | server-check §1 |
-| Auth token | **SET** in `/opt/gold-trader/.env` (value known only on server) | grep count = 1, server-check §1 |
+| Browser auth | **password login + HttpOnly session cookie** (`DASHBOARD_PASSWORD`); token kept for scripts | `app/auth.py`, server-check §1/§6 |
+| Auth token | **empty on the server as of 20:33 MYT** (token removed) → gate FAIL until a credential is set | server-check §1/§2/§6 |
 | B1 code deployed | ✅ dashboard restarted on B1 code; server curl `/api/health` (no header) → `{"error":"unauthorized"}` | step-3 curls after restart |
-| Frontend token acceptance | ❓ **UNVERIFIED — header shows `undefined`** (see §3 P0-1) | user screenshot/text |
+| Browser sign-in | ✅ code done: login page + session cookie (P0-1 replaced) — **not yet verified on the phone** | `app/auth.py`, `tests/test_password_auth.py` |
 | Tests (server) | **39 passed** at `3bbd6d6` *with* token in `.env` | server-check §8, 19:40 MYT |
 | Telegram | configured; live test **sent OK** (`@Systematic_trade_bot`) ×3 runs | server-check §5 |
 | Front door | `trade.linuxconsulting.my` given by user; screenshot shows `http://trader.linuxconsulting.my` ("Not secure") — **topology unresolved** (§3 P0-2) | user input + screenshot |
@@ -79,27 +80,30 @@ isolation → `9548952` update.sh `set -e` hardening → this checklist.
 
 ## 3. Open issues — prioritized (do these in order, one at a time)
 
-### P0-1 · Frontend header shows `undefined` (token not accepted in browser)
-Screenshot shows `DRY_RUN=undefined · TRADING_ENABLED=undefined · undefined · magic undefined`
-and `Grid: IDLE`. Meaning: `/api/*` still returns the 401 body
-(`{"error":"unauthorized"}` has no `dry_run` fields → JS prints `undefined`).
-The engine/dashboard are healthy (server curls prove it); the browser has not
-successfully presented/stored the token yet (wrong entry, cancelled prompt →
-session-dismissed, or stale localStorage).
-**First diagnostic (server, discriminates backend vs browser):**
-```bash
-TOK=$(grep '^DASHBOARD_AUTH_TOKEN=' /opt/gold-trader/.env | cut -d= -f2-); curl -s -H "x-auth-token: $TOK" http://192.168.0.152:8000/api/health; echo; unset TOK
-```
-- Returns JSON **with** `dry_run` → backend token fine; browser-side only.
-  Fix: in that browser, clear the stored token (DevTools → Application →
-  Local Storage → delete `goldTraderToken`, or clear site data for the origin),
-  reload, re-enter carefully (no stray spaces), confirm header fills with values.
-- Still `unauthorized` → running process token ≠ `.env` (restart didn't pick it
-  up, or trailing whitespace/CR in the line). Stop and report; do not edit blindly.
-**Code fix candidate (next change, after diagnosis):** `app/static/app.js` —
-on persistent 401 after retry, clear the stored token and reset the prompt
-dismissal; render a clear `UNAUTHORIZED — check token` banner instead of
-`undefined` values in `refresh()`/`renderManager()`.
+### P0-1 · Browser auth — **✅ replaced: password login + session cookie**
+What the screenshots showed (`DRY_RUN=undefined`, prompt every second, text
+vanishing) had two causes in `app/static/app.js`: a rejected token neither
+cleared itself nor set the "don't nag" flag, so each 1 s poll re-opened the
+`prompt()`; and `refresh()` overwrote the header/banner with `undefined`
+whenever the body was `{"error":"unauthorized"}`.
+
+**Now (branch `arena/a40fd9c4-gold-trader`):**
+- `DASHBOARD_PASSWORD` → `GET /` serves a **login page**; `POST /login` sets an
+  **HttpOnly, SameSite=lax session cookie** (`DASHBOARD_SESSION_HOURS`, default
+  720 h). Nothing secret is stored in JS/localStorage; `GET /logout` clears it.
+- `DASHBOARD_AUTH_TOKEN` still accepted as `x-auth-token` / `Bearer` for
+  scripts and `deploy/server-check.sh` (which now also logs in with the
+  password when no token is set, using a cookie jar).
+- `app.js`: no `prompt()`, no `localStorage`; a 401 shows
+  `🔒 Not signed in (session expired) — reload and sign in` and **stops
+  polling** instead of looping.
+- Brute force: 5 bad passwords → that IP is refused for 60 s (429).
+- `prompt()` could not be fixed for phones (no `autocapitalize` control), which
+  is why a 48-char hex token kept "working" on desktop and looping on mobile.
+
+Set in `.env` (one is enough; both is fine):
+`DASHBOARD_PASSWORD=<short, typeable>` and/or `DASHBOARD_AUTH_TOKEN=<random>`,
+then `sudo systemctl restart gold-trader-dashboard`.
 
 ### P0-2 · Front-door topology unknown (bind + http/https)
 Known: domain(s) `trade.linuxconsulting.my` / `trader.linuxconsulting.my`;
@@ -172,7 +176,7 @@ docstrings. Wire a real calendar source + gate, or consciously accept display-on
 
 ## 4. Monday live-switch checklist (condensed — full version in verification §4)
 
-- [ ] P0-1 frontend token acceptance proven (header shows real values on phone)
+- [ ] P0-1 sign-in works from the phone (login page, no re-prompt after reload, header shows real values)
 - [ ] P0-2 front door decided + HTTPS + auth (proxy and/or app token) proven externally
 - [x] P0-3 bridge `/close` fixed in code (`759a3d9`, 9 tests) — pending server pull
 - [ ] P0-3 **restart `gold-trader-bridge`** so the running process loads the fix, then gate
@@ -195,7 +199,7 @@ docstrings. Wire a real calendar source + gate, or consciously accept display-on
 DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-tests --telegram-test --probe-order-gate
 # Pull code:  ./deploy/update.sh arena/935ca714-gold-trader [--no-restart]
 # Fallback pull (proven): git fetch origin && git merge --ff-only origin/arena/935ca714-gold-trader
-# Tests only: ./venv/bin/python -m pytest tests/ -q     (30 passed)
+# Tests only: ./venv/bin/python -m pytest tests/ -q     (52 passed)
 # Restart dashboard only: sudo systemctl restart gold-trader-dashboard
 # Logs: journalctl -u gold-trader-dashboard -n 30 --no-pager
 # Never print .env secrets: checklist masks them; grep -c '^KEY=.' file only counts.
@@ -213,8 +217,10 @@ DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-
    this restarts the bridge so the new `/close` is actually loaded), gate again,
    expect the same numbers with §0 `HEAD=cf615d4 branch=main`. If a gate ever gets
    worse: `git reset --hard <previous HEAD>` + restart.
-4. Server: P0-1 curl-with-header diagnostic; report which branch of the decision tree.
-5. Browser: clear `goldTraderToken`, reload, re-enter token; confirm header shows
-   `DRY_RUN=true · TRADING_ENABLED=false · XAUUSD.s · magic 37571431`.
+4. Server: put a dashboard credential in `.env` (`DASHBOARD_PASSWORD=...`) and restart the
+   dashboard — the gate is currently FAIL because both credentials are empty.
+5. Browser: open the dashboard, sign in on the login page, confirm the header shows
+   `DRY_RUN=true · TRADING_ENABLED=false · XAUUSD.s · magic 37571431` and that a reload
+   does not ask again (cookie). Clear the old `goldTraderToken` from localStorage once.
 6. P0-2 diagnostics (§3) from server **and** outside the LAN; decide front door.
 7. Demo-test B2 both directions (BUY and SELL close + `/modify`) once MT5 is open.
