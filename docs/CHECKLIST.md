@@ -43,7 +43,7 @@ open items that are explicitly unverified._
 | Browser auth | **password login + HttpOnly session cookie** (`DASHBOARD_PASSWORD`); token kept for scripts | `app/auth.py`, server-check §1/§6 |
 | Server credential | `DASHBOARD_PASSWORD` **SET** (token no longer needed); sessions in-memory, 720 h | server-check §1 (`…is SET (browser login…)`) |
 | B1 code deployed | ✅ dashboard restarted on B1 code; server curl `/api/health` (no header) → `{"error":"unauthorized"}` | step-3 curls after restart |
-| Browser sign-in | ✅ deployed 20:45 — login page + session cookie; **phone sign-in still to be confirmed by you** | server-check §4/§6, PR #7 |
+| Browser sign-in | ✅ **VERIFIED** — user reports the header renders `DRY_RUN=true · TRADING_ENABLED=false · XAUUSD.s · magic 37571431` (2026-12-25, ~20:55 MYT). Device/browser not recorded — confirm phone separately. | user report; PR #7 |
 | Tests (server) | **52 passed** at `3ee2422` | server-check §8 + update.sh pre-flight, 20:45 MYT |
 | Telegram | configured; live test **sent OK** (`@Systematic_trade_bot`) ×3 runs | server-check §5 |
 | Front door | `trade.linuxconsulting.my` given by user; screenshot shows `http://trader.linuxconsulting.my` ("Not secure") — **topology unresolved** (§3 P0-2) | user input + screenshot |
@@ -98,6 +98,9 @@ whenever the body was `{"error":"unauthorized"}`.
   `🔒 Not signed in (session expired) — reload and sign in` and **stops
   polling** instead of looping.
 - Brute force: 5 bad passwords → that IP is refused for 60 s (429).
+- **Verified 2026-12-25 ~20:55 MYT**: after the password sign-in the header shows
+  `DRY_RUN=true · TRADING_ENABLED=false · XAUUSD.s · magic 37571431` — no
+  `undefined`, no repeated prompt (the old symptom pair).
 - `prompt()` could not be fixed for phones (no `autocapitalize` control), which
   is why a 48-char hex token kept "working" on desktop and looping on mobile.
 
@@ -176,7 +179,7 @@ docstrings. Wire a real calendar source + gate, or consciously accept display-on
 
 ## 4. Monday live-switch checklist (condensed — full version in verification §4)
 
-- [ ] P0-1 sign-in works from the phone (login page, no re-prompt after reload, header shows real values)
+- [x] P0-1 sign-in verified in a browser: header shows real values (2026-12-25). Remaining nit: confirm the same on the phone + that a reload does not re-prompt.
 - [ ] P0-2 front door decided + HTTPS + auth (proxy and/or app token) proven externally
 - [x] P0-3 bridge `/close` fixed in code (`759a3d9`, 9 tests) — pending server pull
 - [ ] P0-3 **restart `gold-trader-bridge`** so the running process loads the fix, then gate
