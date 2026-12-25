@@ -31,9 +31,10 @@ open items that are explicitly unverified._
 
 | Item | State | Evidence |
 |---|---|---|
-| Branch / HEAD (server) | `arena/aed119f2-gold-trader` @ `3bbd6d6` (clean tree) | server-check §0, gate 2026-12-25 19:40 MYT |
+| Branch / HEAD (server) | `arena/aed119f2-gold-trader` @ `3bbd6d6` (clean tree) — **will become `main` @ `cf615d4` on the next `./deploy/update.sh`** | server-check §0, gate 2026-12-25 19:40 MYT |
+| `main` contains B2 | ✅ PR #4 merged as `cf615d4` (2026-12-25 20:20 MYT) | `gh pr view 4`, `git log origin/main` |
 | Gate baseline | server `PASS=27 WARN=4 FAIL=0`, **39 tests** (19:40 MYT) | `docs/BASELINE.md` §2 — previous: 26/5/0, 30 tests |
-| B2 at runtime | ⚠️ **source fixed, bridge process not restarted** (`--no-restart`) — old `/close` still in memory | see BASELINE §4 "Outstanding" |
+| B2 at runtime | ⚠️ **source merged, bridge process not restarted yet** — old `/close` still in memory until `./deploy/update.sh` (which now restarts it) | BASELINE §4 "Outstanding" |
 | Safety posture | `DRY_RUN=true`, `TRADING_ENABLED=false`, **mock bridge**, `term_trade_allowed=False` | `.env` + bridge `/health` |
 | Account (mock) | PUPrime-Live 4 - Hedge, balance/margin `283.35`, lev 500 | bridge health |
 | Services | bridge + dashboard `active (enabled)` | server-check §2 |
@@ -207,10 +208,11 @@ DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-
 2. Server: gate as-is **before** pulling anything, and diff it against
    `docs/BASELINE.md` §2 — this is the "did the last session break something"
    check. Expect unchanged `PASS=26 WARN=5 FAIL=0`, 30 tests.
-3. ~~Pull + gate~~ **done 19:40 MYT**: `PASS=27 WARN=4 FAIL=0`, 39 tests — exactly
-   as predicted, nothing worse. Next: `sudo systemctl restart gold-trader-bridge`
-   (only the bridge changed; dashboard can stay up), gate again, expect the same
-   numbers. If a gate ever gets worse: `git reset --hard <previous HEAD>` + restart.
+3. ~~Pull + gate~~ **done 19:40 MYT**: `PASS=27 WARN=4 FAIL=0`, 39 tests. Next:
+   `./deploy/update.sh` (no branch arg — `main` now has the fix at `cf615d4`, and
+   this restarts the bridge so the new `/close` is actually loaded), gate again,
+   expect the same numbers with §0 `HEAD=cf615d4 branch=main`. If a gate ever gets
+   worse: `git reset --hard <previous HEAD>` + restart.
 4. Server: P0-1 curl-with-header diagnostic; report which branch of the decision tree.
 5. Browser: clear `goldTraderToken`, reload, re-enter token; confirm header shows
    `DRY_RUN=true · TRADING_ENABLED=false · XAUUSD.s · magic 37571431`.
