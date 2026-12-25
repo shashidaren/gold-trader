@@ -9,6 +9,10 @@
 # Usage:
 #   ./deploy/server-check.sh                     # full read-only checklist
 #   ./deploy/server-check.sh --run-tests         # + pytest suite (30 tests, ~1s)
+# Auth: reads DASHBOARD_PASSWORD and/or DASHBOARD_AUTH_TOKEN from the env
+# file and never prints them — password mode logs in once (cookie jar),
+# token mode sends x-auth-token. Either one is enough.
+#
 #   ./deploy/server-check.sh --telegram-test     # + validate bot token (getMe)
 #                                                #   and send ONE test message
 #   ./deploy/server-check.sh --probe-order-gate  # + POST /order probe, only
@@ -75,7 +79,8 @@ is_true() { case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in true|1|ye
 json_get() { "$PY" -c "import json,sys; d=json.load(sys.stdin); print($1)" 2>/dev/null <<<"${2:-}"; }
 # http_get URL... -> sets $BODY and $HTTP_CODE in the caller (000 on conn fail).
 # NOTE: must be called plainly (NOT inside $(...)) or HTTP_CODE is lost.
-HTTP_TMP_BODY="$(mktemp)"; trap 'rm -f "$HTTP_TMP_BODY"' EXIT
+HTTP_TMP_BODY="$(mktemp)"; COOKIE_JAR="$(mktemp)"
+trap 'rm -f "$HTTP_TMP_BODY" "$COOKIE_JAR"' EXIT
 BODY=""; HTTP_CODE="000"
 http_get() {
   local code
@@ -84,7 +89,14 @@ http_get() {
   BODY="$(cat "$HTTP_TMP_BODY" 2>/dev/null)"
 }
 
+# Two dashboard credentials, either one is enough (app/auth.py):
+#   DASHBOARD_AUTH_TOKEN  -> x-auth-token header (scripts; this check uses it)
+#   DASHBOARD_PASSWORD    -> POST /login -> session cookie (humans, phones)
 AUTH_TOKEN="$(env_get DASHBOARD_AUTH_TOKEN)"
+DASH_PASSWORD="$(env_get DASHBOARD_PASSWORD)"
+CRED_SOURCE="none"
+[[ -n "$AUTH_TOKEN" ]] && CRED_SOURCE="token"
+[[ "$CRED_SOURCE" == "none" && -n "$DASH_PASSWORD" ]] && CRED_SOURCE="password"
 auth_args=(); [[ -n "$AUTH_TOKEN" ]] && auth_args=(-H "x-auth-token: $AUTH_TOKEN")
 
 # Dashboard may be bound to a LAN IP only (seen on trader: 192.168.x.x:8000),
@@ -106,10 +118,20 @@ if [[ -z "$DASH_URL_EXPLICIT" ]]; then
   fi
 fi
 
+# Password mode: log in once, then every dashboard check rides the cookie jar.
+LOGIN_NOTE=""
+if [[ "$CRED_SOURCE" == "password" ]]; then
+  curl -s --max-time 5 -o /dev/null -c "$COOKIE_JAR" \
+    --data-urlencode "password=$DASH_PASSWORD" "$DASH_URL/login" >/dev/null 2>&1 || true
+  auth_args=(-b "$COOKIE_JAR")
+  LOGIN_NOTE="dashboard auth: password login (DASHBOARD_PASSWORD), session cookie used for the checks below"
+fi
+
 printf 'Gold Trader server preflight — %s MYT\n' "$(TZ=Asia/Kuala_Lumpur date '+%Y-%m-%d %H:%M:%S')"
 printf 'host=%s  app=%s  env=%s  bridge=%s  dash=%s  python=%s\n' \
   "$(hostname 2>/dev/null || echo '?')" "$APP_DIR" "${ENV_FILE:-<none>}" "$BRIDGE_URL" "$DASH_URL" "$PY"
 [[ -n "$DASH_NOTE" ]] && printf 'NOTE: %s\n' "$DASH_NOTE"
+[[ -n "$LOGIN_NOTE" ]] && printf 'NOTE: %s\n' "$LOGIN_NOTE"
 
 # ------------------------------------------------------------ 0. repo / host
 sect "0. Repo + host"
@@ -147,10 +169,15 @@ elif is_true "$DRY_RUN_E"; then
 else
   warn ".env is in LIVE posture (DRY_RUN=${DRY_RUN_E:-unset}) — checklist stays read-only"
 fi
-for k in TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID DASHBOARD_AUTH_TOKEN EST_COMM_PER_LOT_SIDE_USD; do
+for k in TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID EST_COMM_PER_LOT_SIDE_USD; do
   v="$(env_get "$k")"
   if [[ -n "$v" ]]; then ok "$k is SET"; else warn "$k is empty/unset in env file"; fi
 done
+case "$CRED_SOURCE" in
+  token)    ok "DASHBOARD_AUTH_TOKEN is SET (machine credential; scripts and this check use it)" ;;
+  password) ok "DASHBOARD_PASSWORD is SET (browser login — no token to type on a phone)" ;;
+  *)        warn "DASHBOARD_AUTH_TOKEN and DASHBOARD_PASSWORD are BOTH empty — /api + /control are open" ;;
+esac
 info "EST_COMM_PER_LOT_SIDE_USD=$(env_get EST_COMM_PER_LOT_SIDE_USD)  (confirm vs real MT5 History before live)"
 
 sect "1b. systemd unit posture (installed units win over repo copies)"
@@ -187,10 +214,10 @@ if command -v ss >/dev/null 2>&1; then
     warn "nothing listening on :8000 (dashboard down?)"
   elif [[ "$BIND" == *"127.0.0.1:8000" || "$BIND" == *"[::1]:8000"* ]]; then
     ok "dashboard bind $BIND (loopback only — pair with SSH tunnel)"
-  elif [[ -n "$AUTH_TOKEN" ]]; then
-    warn "dashboard bind $BIND is NON-loopback but DASHBOARD_AUTH_TOKEN is set — B1 middleware guards /api + /control + /ws (verify in section 6); keep the token strong and secret"
+  elif [[ "$CRED_SOURCE" != "none" ]]; then
+    warn "dashboard bind $BIND is NON-loopback but auth is configured ($CRED_SOURCE) — middleware guards /api + /control + /ws (verify in section 6); keep the credential strong and secret"
   else
-    bad "dashboard bind $BIND is NON-loopback and DASHBOARD_AUTH_TOKEN is EMPTY — do not expose 8000 like this"
+    bad "dashboard bind $BIND is NON-loopback and NO dashboard credential is set (DASHBOARD_PASSWORD / DASHBOARD_AUTH_TOKEN) — do not expose 8000 like this"
   fi
 fi
 
@@ -232,7 +259,11 @@ http_get "${auth_args[@]}" "$DASH_URL/api/health"; HD="$BODY"
 if [[ "$HTTP_CODE" == "200" ]]; then
   ok "/api/health 200: dry_run=$(json_get "d.get('dry_run')" "$HD") trading_enabled=$(json_get "d.get('trading_enabled')" "$HD") symbol=$(json_get "d.get('symbol')" "$HD") magic=$(json_get "d.get('magic')" "$HD")"
 elif [[ "$HTTP_CODE" == "401" ]]; then
-  bad "/api/health 401 — DASHBOARD_AUTH_TOKEN in env file does not match server (or header missing)"
+  case "$CRED_SOURCE" in
+    password) bad "/api/health 401 — DASHBOARD_PASSWORD login rejected (wrong password in env file, or dashboard not restarted)" ;;
+    token)    bad "/api/health 401 — DASHBOARD_AUTH_TOKEN in env file does not match server (or header missing)" ;;
+    *)        bad "/api/health 401 — dashboard REQUIRES auth but the env file has NO credential (set DASHBOARD_PASSWORD or DASHBOARD_AUTH_TOKEN)" ;;
+  esac
 else
   warn "/api/health HTTP $HTTP_CODE"
 fi
@@ -316,10 +347,10 @@ else
   case "$HTTP_CODE" in
     401) ok "public /api/health requires auth (401 without token)" ;;
     301|302|307|403) ok "public /api/health HTTP $HTTP_CODE — proxy auth layer present" ;;
-    200) if [[ -n "$AUTH_TOKEN" ]]; then
-           bad "public /api/health returned 200 WITHOUT token although DASHBOARD_AUTH_TOKEN is set (proxy stripping/path mismatch?)"
+    200) if [[ "$CRED_SOURCE" != "none" ]]; then
+           bad "public /api/health returned 200 WITHOUT a credential although one is set ($CRED_SOURCE) (proxy stripping/path mismatch?)"
          else
-           bad "public /api/health is UNAUTHENTICATED (200, no token set) — state exposed and /api/arm callable by anyone who finds the URL"
+           bad "public /api/health is UNAUTHENTICATED (200, no credential set) — state exposed and /api/arm callable by anyone who finds the URL"
          fi ;;
     000) warn "public /api/health unreachable from this host (HTTP 000) — retest from outside the LAN" ;;
     *) warn "public /api/health HTTP $HTTP_CODE" ;;
@@ -379,10 +410,10 @@ else
   ok "B2 pattern not found in bridge /close (fixed, or code changed — verify manually)"
 fi
 if grep -q 'PUBLIC_PATHS' "$APP_DIR/app/main.py" 2>/dev/null && grep -q 'query_params' "$APP_DIR/app/routers/dashboard.py" 2>/dev/null; then
-  if [[ -n "$AUTH_TOKEN" ]]; then
-    ok "B1 fix present (allowlist middleware covers /api + /control, ws token check) and DASHBOARD_AUTH_TOKEN is SET"
+  if [[ "$CRED_SOURCE" != "none" ]]; then
+    ok "B1 fix present (allowlist covers /api + /control, ws credential check) and a dashboard credential is SET ($CRED_SOURCE)"
   else
-    warn "B1 fix present in code but DASHBOARD_AUTH_TOKEN is empty — set a strong token in .env and restart the dashboard"
+    warn "B1 fix present in code but NO dashboard credential is set (DASHBOARD_PASSWORD or DASHBOARD_AUTH_TOKEN) — set one and restart the dashboard"
   fi
 else
   warn "B1 present in this checkout: auth middleware only guards /api/* (not /control, not /ws) — keep 127.0.0.1 + SSH tunnel until fixed"

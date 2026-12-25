@@ -44,7 +44,9 @@ class Settings(BaseModel):
     bridge_host: str = "127.0.0.1"
     bridge_port: int = 5001
     bridge_timeout_s: float = 5.0
-    dashboard_auth_token: str = ""
+    dashboard_auth_token: str = ""      # machine credential (scripts/gate)
+    dashboard_password: str = ""        # browser login (humans)
+    dashboard_session_hours: float = 720.0   # login session lifetime (30 days)
 
     # MT5 scope (locked)
     mt5_symbol: str = "XAUUSD.s"
@@ -116,7 +118,10 @@ def load_settings() -> Settings:
         bridge_host=_get("BRIDGE_HOST", "127.0.0.1"),
         bridge_port=int(_get("BRIDGE_PORT", "5001")),
         bridge_timeout_s=float(_get("BRIDGE_TIMEOUT_S", "5")),
-        dashboard_auth_token=_get("DASHBOARD_AUTH_TOKEN", ""),
+        dashboard_auth_token=_get("DASHBOARD_AUTH_TOKEN", "").strip(),
+        dashboard_password=_get("DASHBOARD_PASSWORD", "").strip(),
+        dashboard_session_hours=float(
+            _get("DASHBOARD_SESSION_HOURS", "720")),
         mt5_symbol=_get("MT5_SYMBOL", "XAUUSD.s"),
         mt5_magic=int(_get("MT5_MAGIC", "37571431")),
         mt5_timeframe=_get("MT5_TIMEFRAME", "M5"),

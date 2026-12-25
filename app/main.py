@@ -13,7 +13,6 @@ ACTIVE_GRID -> PAUSED / STOPPED).
 from __future__ import annotations
 
 import asyncio
-import hmac
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app import auth
 from app.routers import api, control, dashboard
 from src.bridge_client import BridgeClient
 from src.engine.config import settings
@@ -100,36 +100,37 @@ app.include_router(api.router, prefix="/api")
 app.include_router(control.router, prefix="/control")
 
 
-PUBLIC_PATHS = {"/", "/healthz"}        # page shell + liveness stay public
-PUBLIC_PREFIXES = ("/static/",)          # css/js only (no data)
+# Page shell, liveness, login/logout and static assets stay public; the "/"
+# route itself decides between the dashboard and the login page.
+PUBLIC_PATHS = {"/", "/healthz"} | auth.PUBLIC_PATHS
+PUBLIC_PREFIXES = auth.PUBLIC_PREFIXES
 
 
 def _supplied_token(headers) -> str:
-    tok = headers.get("x-auth-token", "")
-    if tok:
-        return tok
-    auth = headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return ""
+    return auth.supplied_token(headers)
 
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    """Token auth (allowlist, B1 fix). When DASHBOARD_AUTH_TOKEN is set,
-    everything except the page shell, static assets and /healthz requires
-    the token via `x-auth-token` header or `Authorization: Bearer`.
-    Default-deny covers /api/*, /control/* (pause/stop-all) and any future
-    route. WebSockets bypass http middleware, so /ws/live checks the
-    token separately (?token= query or header) in its endpoint."""
-    token = settings.dashboard_auth_token
-    if token:
-        path = request.url.path
-        public = path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
-        if not public and not hmac.compare_digest(
-                _supplied_token(request.headers).encode(), token.encode()):
-            return JSONResponse({"error": "unauthorized"}, status_code=401)
-    return await call_next(request)
+    """Default-deny auth (allowlist, B1 fix).
+
+    Two credentials, either unlocks every protected route:
+      * session cookie  -- set by POST /login with DASHBOARD_PASSWORD
+      * x-auth-token / Authorization: Bearer -- DASHBOARD_AUTH_TOKEN, for
+        scripts (deploy/server-check.sh, curl) that cannot drive a login form.
+    Everything except the page shell, /login, /logout, static assets and
+    /healthz requires one of them; that covers /api/*, /control/*
+    (pause/stop-all) and any future route. WebSockets bypass http
+    middleware, so /ws/live checks the same credentials in its endpoint.
+    """
+    if not auth.auth_required():
+        return await call_next(request)
+    path = request.url.path
+    if path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
+        return await call_next(request)
+    if auth.is_authed(request.headers, request.cookies):
+        return await call_next(request)
+    return JSONResponse({"error": "unauthorized"}, status_code=401)
 
 
 @app.get("/healthz")
