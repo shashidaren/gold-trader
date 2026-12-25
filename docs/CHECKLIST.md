@@ -31,20 +31,20 @@ open items that are explicitly unverified._
 
 | Item | State | Evidence |
 |---|---|---|
-| Branch / HEAD (server) | `arena/aed119f2-gold-trader` @ `3bbd6d6` (clean tree) — **becomes `main` (tip at pull time) on the next `./deploy/update.sh`**; compare §0 content, not the hash | server-check §0, gate 2026-12-25 19:40 MYT |
-| `main` contains B2 | ✅ PR #4 merged `cf615d4` (20:20 MYT), docs follow-up PR #5 `9942adb` | `gh pr view 4`, `git log origin/main` |
-| Gate baseline | server `PASS=27 WARN=4 FAIL=0`, **39 tests** (19:40 MYT) | `docs/BASELINE.md` §2 — previous: 26/5/0, 30 tests |
-| B2 at runtime | ⚠️ **source merged, bridge process not restarted yet** — old `/close` still in memory until `./deploy/update.sh` (which now restarts it) | BASELINE §4 "Outstanding" |
+| Branch / HEAD (server) | `main` @ `3ee2422` (clean tree) — compare §0 content, not the hash | server-check §0, gate 2026-12-25 20:45 MYT |
+| `main` contains B2 + password login | ✅ B2 = PR #4 `cf615d4`; password login = PR #7 `3ee2422` (20:42 MYT) | `gh pr view 7`, `git log origin/main` |
+| Gate baseline | server `PASS=27 WARN=4 FAIL=0`, **52 tests** (20:45 MYT) | `docs/BASELINE.md` §2 — previous: 27/4/0 @ 39 tests, 26/5/0 @ 30 tests |
+| B2 at runtime | ✅ merged **and** the bridge was restarted at 20:45 — the new `/close` is the code running now | `update.sh` output, 20:45 MYT |
 | Safety posture | `DRY_RUN=true`, `TRADING_ENABLED=false`, **mock bridge**, `term_trade_allowed=False` | `.env` + bridge `/health` |
 | Account (mock) | PUPrime-Live 4 - Hedge, balance/margin `283.35`, lev 500 | bridge health |
 | Services | bridge + dashboard `active (enabled)` | server-check §2 |
 | Dashboard bind | **`192.168.0.152:8000`** (LAN, in installed unit `ExecStart`) | `systemctl cat`, `ss` — needed by external front door, see §3 P0-2 |
 | `APP_HOST` in `.env` | `127.0.0.1` — **informational only, misleading**; actual bind is uvicorn `--host` | server-check §1 |
 | Browser auth | **password login + HttpOnly session cookie** (`DASHBOARD_PASSWORD`); token kept for scripts | `app/auth.py`, server-check §1/§6 |
-| Auth token | **empty on the server as of 20:33 MYT** (token removed) → gate FAIL until a credential is set | server-check §1/§2/§6 |
+| Server credential | `DASHBOARD_PASSWORD` **SET** (token no longer needed); sessions in-memory, 720 h | server-check §1 (`…is SET (browser login…)`) |
 | B1 code deployed | ✅ dashboard restarted on B1 code; server curl `/api/health` (no header) → `{"error":"unauthorized"}` | step-3 curls after restart |
-| Browser sign-in | ✅ code done: login page + session cookie (P0-1 replaced) — **not yet verified on the phone** | `app/auth.py`, `tests/test_password_auth.py` |
-| Tests (server) | **39 passed** at `3bbd6d6` *with* token in `.env` | server-check §8, 19:40 MYT |
+| Browser sign-in | ✅ deployed 20:45 — login page + session cookie; **phone sign-in still to be confirmed by you** | server-check §4/§6, PR #7 |
+| Tests (server) | **52 passed** at `3ee2422` | server-check §8 + update.sh pre-flight, 20:45 MYT |
 | Telegram | configured; live test **sent OK** (`@Systematic_trade_bot`) ×3 runs | server-check §5 |
 | Front door | `trade.linuxconsulting.my` given by user; screenshot shows `http://trader.linuxconsulting.my` ("Not secure") — **topology unresolved** (§3 P0-2) | user input + screenshot |
 | State file | `/opt/gold-trader/data/engine_state.json` fresh | server-check §4e |
@@ -209,14 +209,13 @@ DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-
 
 1. Read this file + `docs/verification-2026-12-25.md` + `docs/BASELINE.md`;
    confirm branch/HEAD on the server (was `main` @ `71dd7ad` at the last gate).
-2. Server: gate as-is **before** pulling anything, and diff it against
-   `docs/BASELINE.md` §2 — this is the "did the last session break something"
-   check. Expect unchanged `PASS=26 WARN=5 FAIL=0`, 30 tests.
-3. ~~Pull + gate~~ **done 19:40 MYT**: `PASS=27 WARN=4 FAIL=0`, 39 tests. Next:
-   `./deploy/update.sh` (no branch arg — `main` now has the fix at `cf615d4`, and
-   this restarts the bridge so the new `/close` is actually loaded), gate again,
-   expect the same numbers with §0 `HEAD=cf615d4 branch=main`. If a gate ever gets
-   worse: `git reset --hard <previous HEAD>` + restart.
+2. Server: gate as-is **before** changing anything and diff it against
+   `docs/BASELINE.md` §2 — expect `PASS=27 WARN=4 FAIL=0`, **52 tests**. This is
+   the "did the last session break something" check; anything worse → stop.
+3. ~~B2 + password login~~ **deployed 20:45 MYT**: `PASS=27 WARN=4 FAIL=0`, 52 tests.
+   Remaining cosmetic: `update.sh` §6 prints `{"error":"unauthorized"}` after the
+   restart because that block curls `/api/health` with no credential (the gate's
+   own §4 does it properly). Two-line fix: reuse `CURL_AUTH` there.
 4. Server: put a dashboard credential in `.env` (`DASHBOARD_PASSWORD=...`) and restart the
    dashboard — the gate is currently FAIL because both credentials are empty.
 5. Browser: open the dashboard, sign in on the login page, confirm the header shows

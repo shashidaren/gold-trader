@@ -24,33 +24,39 @@ Comparison rules (agreed 2026-12-25):
    `TRADING_ENABLED=false`). A gate run in a different posture is not comparable.
 5. Never paste `.env` values to compare them; `grep -c '^KEY=.' file` counts only.
 
-## 2. Server baseline (current) — `trader`, **2026-12-25 19:40 MYT**, HEAD `3bbd6d6` (branch `arena/aed119f2-gold-trader`)
+## 2. Server baseline (current) — `trader`, **2026-12-25 20:45 MYT**, HEAD `3ee2422` (branch `main`)
 
 ```
 PASS=27  WARN=4  FAIL=0
-pytest: 39 passed, 2 warnings in 5.64s
+pytest: 52 passed, 4 warnings in 6.94s
 VERDICT: no FAILs. [WARN] items are pre-Monday wiring/config notes
 ```
 
-Reached from the 19:34 baseline by exactly one change (B2, §4 row 1): §6 B2
-`WARN→PASS`, pytest `30→39`, **no other line moved** — verified by diffing every
-`[PASS]/[WARN]/[FAIL]` line, not just the totals.
+Reached from the 19:40 baseline by one change (password login, §4 row 2):
+**totals identical** (`27/4/0`, same 4 WARNs), pytest `39→52` (+13 auth tests),
+and the §1/§2/§6 lines now name the credential actually in use
+(`DASHBOARD_PASSWORD is SET …`, `auth is configured (password)`).
+The script also prints `NOTE: dashboard auth: password login` above §0.
+
+`2 warnings → 4 warnings` is **not** a regression: the two extra are the same
+starlette `TestClient`/`TemplateResponse` Deprecations, now also raised by the
+new tests that render the dashboard page. The gate only judges pass/fail.
 
 Per-check inventory (this is the diff target, not just the totals):
 
 | # | Check | Baseline | Note |
 |---|---|---|---|
-| 0 | git HEAD / branch / dirty | PASS | `HEAD=3bbd6d6 branch=arena/aed119f2-gold-trader dirty_files=0` |
+| 0 | git HEAD / branch / dirty | PASS | `HEAD=3ee2422 branch=main dirty_files=0` (hash moves with docs merges — compare content) |
 | 1 | env perms 600 | PASS | |
 | 1 | MT5_SYMBOL `XAUUSD.s` | PASS | locked |
 | 1 | MT5_MAGIC `37571431` | PASS | locked |
 | 1 | holiday posture in `.env` | PASS | `DRY_RUN=true TRADING_ENABLED=false` |
 | 1 | TELEGRAM_BOT_TOKEN / CHAT_ID SET | PASS ×2 | values never printed |
-| 1 | DASHBOARD_AUTH_TOKEN SET | PASS | |
+| 1 | dashboard credential SET | PASS | `DASHBOARD_PASSWORD is SET (browser login…)`; token not required |
 | 1 | EST_COMM_PER_LOT_SIDE_USD SET | PASS | `3.50` — confirm vs MT5 History |
 | 2 | gold-trader-bridge active | PASS | enabled=enabled |
 | 2 | gold-trader-dashboard active | PASS | enabled=enabled |
-| 2 | dashboard bind `192.168.0.152:8000` non-loopback | **WARN** | accepted: token guards /api + /control + /ws |
+| 2 | dashboard bind `192.168.0.152:8000` non-loopback | **WARN** | accepted: `auth is configured (password)` guards /api + /control + /ws |
 | 3 | bridge /health 200 (mock) | PASS | `mock=True dry_run=True`, bal 283.35, lev 500 |
 | 3 | bridge MOCK mode | **WARN** | expected pre-Monday |
 | 3 | `term_trade_allowed=False` | PASS | holiday posture |
@@ -67,17 +73,20 @@ Per-check inventory (this is the diff target, not just the totals):
 | 5 | Telegram config | PASS | |
 | 5 | T1 code scan (Watchdog callers) | **WARN** | `check_health`/`check_tick` have no callers |
 | 5 | Telegram live test | PASS | `bot=@Systematic_trade_bot sendMessage_ok=True` |
-| 6 | B1 auth fix present | PASS | allowlist middleware + ws token |
+| 6 | B1 auth fix present | PASS | allowlist covers /api + /control; ws credential check; credential SET (password) |
 | 6 | B2 bridge `/close` hard-codes SELL | PASS | fixed `759a3d9` — **pattern gone from source; bridge process still needs a restart to load it** |
 | 7 | order-gate probe | PASS | `POST /order → 403` under DRY_RUN |
-| 8 | pytest | PASS | **39 passed, 2 warnings** |
+| 8 | pytest | PASS | **52 passed, 4 warnings** (2 = new auth tests' Jinja path) |
 
 The 4 remaining WARNs, all consciously accepted for now: LAN bind
 (token-guarded), mock bridge, macro STALE (M1), T1 wiring. (The 5th, B2, is gone.)
 
-**Previous baseline — 2026-12-25 19:34 MYT, HEAD `71dd7ad` (branch `main`):**
-`PASS=26 WARN=5 FAIL=0`, `30 passed`. Identical to the table above except
-§0 (`main`/`71dd7ad`) and §6 B2 = **WARN**. Kept as the pre-change reference.
+**Previous baselines:**
+
+* 19:40 MYT, `3bbd6d6`, `PASS=27 WARN=4 FAIL=0`, `39 passed` — identical to the
+  table above except §0, the §1/§2/§6 wording and the test count.
+* 19:34 MYT, `71dd7ad` (branch `main`), `PASS=26 WARN=5 FAIL=0`, `30 passed` —
+  also §6 B2 = **WARN** (the pre-change reference).
 
 ## 3. Sandbox baseline — dev box, 2026-12-25, HEAD `71dd7ad`, branch `arena/aed119f2-gold-trader`
 
@@ -87,7 +96,7 @@ dummy token in a throwaway env file), same gate command minus `--telegram-test`
 
 ```
 PASS=23  WARN=7  FAIL=0
-pytest: 30 passed, 2 warnings
+pytest: 52 passed, 4 warnings
 ```
 
 Expected sandbox-only differences — **not** regressions:
@@ -98,7 +107,7 @@ Expected sandbox-only differences — **not** regressions:
 | `4d status=IDLE` instead of `WAITING_FOR_RANGE` | no armed grid in a fresh sandbox state file |
 | no `§5 Telegram live test` line | `--telegram-test` omitted |
 | `2` includes an extra dashboard-bind WARN | sandbox dashboard binds `0.0.0.0:8000` |
-| everything else identical, incl. **30 passed** | ✔ parity with server on the test suite |
+| everything else identical, incl. the pytest count | ✔ parity with server on the test suite |
 
 **Use the sandbox run the same way as the server run:** any *new* FAIL, any
 PASS→WARN, or a pytest drop is a stop-the-line event. Sandbox parity with the
@@ -141,7 +150,7 @@ with the real command from §1.
 
 | 2026-12-25 | `cf615d4` | **merged** PR #4 → `main` (merge commit, no code change) | none — docs/refs only | `main` = `759a3d9`+`3bbd6d6`+`86b47d7`; gate numbers must stay `PASS=27 WARN=4 FAIL=0`, 39 tests |
 
-| 2026-12-25 | _(this branch)_ | **#2** password login + HttpOnly session cookie (`DASHBOARD_PASSWORD`); token kept for scripts; `app.js` prompt loop removed; gate script logs in with the password | totals unchanged (`27/4/0` server, `24/6` sandbox); pytest 39 → **52** | sandbox token mode `24/6/0` 52 passed · sandbox password mode `24/6/0` 52 passed (only §1 wording differs) · server: pending your pull |
+| 2026-12-25 | `3ee2422` | **#2** password login + HttpOnly session cookie (`DASHBOARD_PASSWORD`); token kept for scripts; `app.js` prompt loop removed; gate script logs in with the password (PR #7) | totals unchanged (`27/4/0`); pytest 39 → **52** | sandbox: `24/6/0` 52 passed in **both** credential modes · **server 20:45 MYT: `PASS=27 WARN=4 FAIL=0`, 52 passed — matches prediction exactly (✔ per-line)** |
 
 ### Outstanding after row #1 — only the bridge restart
 
