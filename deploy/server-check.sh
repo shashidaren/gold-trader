@@ -46,6 +46,7 @@ if [[ -z "$ENV_FILE" ]]; then
   elif [[ -f "$APP_DIR/.env" ]]; then ENV_FILE="$APP_DIR/.env"; fi
 fi
 BRIDGE_URL="${BRIDGE_URL:-http://127.0.0.1:5001}"
+DASH_URL_EXPLICIT="${DASH_URL:-}"
 DASH_URL="${DASH_URL:-http://127.0.0.1:8000}"
 
 PY=""
@@ -86,9 +87,29 @@ http_get() {
 AUTH_TOKEN="$(env_get DASHBOARD_AUTH_TOKEN)"
 auth_args=(); [[ -n "$AUTH_TOKEN" ]] && auth_args=(-H "x-auth-token: $AUTH_TOKEN")
 
+# Dashboard may be bound to a LAN IP only (seen on trader: 192.168.x.x:8000),
+# in which case loopback URLs all fail. Autodetect the actual bind so the
+# checks below still run; section 2 separately judges whether that bind is OK.
+DASH_NOTE=""
+if [[ -z "$DASH_URL_EXPLICIT" ]]; then
+  DASH_PORT="$(printf '%s' "$DASH_URL" | sed -E 's|.*:([0-9]+)(/.*)?$|\1')"
+  [[ "$DASH_PORT" =~ ^[0-9]+$ ]] || DASH_PORT=8000
+  if ! curl -s --max-time 3 -o /dev/null "$DASH_URL/healthz" 2>/dev/null; then
+    if command -v ss >/dev/null 2>&1; then
+      BIND_DETECT="$(ss -ltn 2>/dev/null | awk -v p=":$DASH_PORT" '$4 ~ p"$" {print $4}' | head -1)"
+      BIND_IP="$(printf '%s' "$BIND_DETECT" | sed -E 's/:([0-9]+)$//' | tr -d '[]')"
+      if [[ -n "$BIND_IP" && "$BIND_IP" != "127.0.0.1" && "$BIND_IP" != "0.0.0.0" && "$BIND_IP" != "*" && "$BIND_IP" != "::" ]]; then
+        DASH_NOTE="loopback dashboard unreachable; autodetected bind $BIND_DETECT — using http://$BIND_IP:$DASH_PORT for checks (bind itself judged in section 2)"
+        DASH_URL="http://$BIND_IP:$DASH_PORT"
+      fi
+    fi
+  fi
+fi
+
 printf 'Gold Trader server preflight — %s MYT\n' "$(TZ=Asia/Kuala_Lumpur date '+%Y-%m-%d %H:%M:%S')"
 printf 'host=%s  app=%s  env=%s  bridge=%s  dash=%s  python=%s\n' \
   "$(hostname 2>/dev/null || echo '?')" "$APP_DIR" "${ENV_FILE:-<none>}" "$BRIDGE_URL" "$DASH_URL" "$PY"
+[[ -n "$DASH_NOTE" ]] && printf 'NOTE: %s\n' "$DASH_NOTE"
 
 # ------------------------------------------------------------ 0. repo / host
 sect "0. Repo + host"
@@ -116,6 +137,7 @@ DRY_RUN_E="$(env_get DRY_RUN)"; TRADING_E="$(env_get TRADING_ENABLED)"
 SYM_E="$(env_get MT5_SYMBOL)"; MAG_E="$(env_get MT5_MAGIC)"
 info "DRY_RUN=${DRY_RUN_E:-<unset>}  TRADING_ENABLED=${TRADING_E:-<unset>}"
 info "MT5_SYMBOL=${SYM_E:-<default XAUUSD.s>}  MT5_MAGIC=${MAG_E:-<default 37571431>}"
+info "APP_HOST=$(env_get APP_HOST)  (informational — actual bind is uvicorn --host in ExecStart, see sections 1b/2)"
 [[ "$SYM_E" == "XAUUSD.s" || -z "$SYM_E" ]] && ok "MT5_SYMBOL locked to XAUUSD.s" || bad "MT5_SYMBOL='$SYM_E' != XAUUSD.s"
 [[ "$MAG_E" == "37571431" || -z "$MAG_E" ]] && ok "MT5_MAGIC locked to 37571431" || bad "MT5_MAGIC='$MAG_E' != 37571431"
 if is_true "$DRY_RUN_E" && ! is_true "$TRADING_E"; then
@@ -138,6 +160,7 @@ for svc in gold-trader-bridge gold-trader-dashboard; do
   if [[ -f "$unit" ]]; then
     ov="$(grep -E '^Environment=(DRY_RUN|TRADING_ENABLED|MOCK_BRIDGE)=' "$unit" 2>/dev/null | tr '\n' ' ')"
     info "$svc ($unit): ${ov:-<no hard overrides found>}"
+    info "ExecStart: $(grep -E '^ExecStart=' "$unit" 2>/dev/null | head -1 | cut -d= -f2-)"
   else
     warn "$svc unit file not found (checked /etc/systemd/system + deploy/)"
   fi

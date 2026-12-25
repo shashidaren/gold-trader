@@ -43,17 +43,25 @@ Firewall/LAN: keep `APP_HOST=127.0.0.1`. Only use a reverse proxy if you also
 set `DASHBOARD_AUTH_TOKEN` in `.env`.
 
 ## 4. Monday live switch (checklist — do NOT rush)
-0. Run the preflight checklist on the server first (read-only; never edits
-   `.env`, never restarts, never orders). It reports actual results for env
-   posture/permissions, systemd services + dashboard bind, bridge health and
-   XAUUSD.s spec drift, tick/spread/ATR, scoped positions, manager/breaker
-   state, macro, Telegram config, and known-issue code scans (B1/B2):
+0. **Mandatory pre-change gate — run this before ANY further change**
+   (code pull, systemd/unit edits, `.env` edits, Monday switch), and again
+   after the change. Read-only: never edits `.env`, never restarts, never
+   orders. It reports actual results for env posture/permissions, systemd
+   services + dashboard bind, bridge health and XAUUSD.s spec drift,
+   tick/spread/ATR, scoped positions, manager/breaker state, macro,
+   Telegram config, and known-issue code scans (B1/B2):
    ```bash
    cd /opt/gold-trader/app
    ./deploy/server-check.sh --run-tests --telegram-test --probe-order-gate
    # exit 0 = no FAILs; [WARN] items are the pre-Monday wiring notes
    # (.env secrets are only ever shown as SET/empty, never printed)
    ```
+   Proceed only with **0 FAILs** (document any [WARN] you consciously accept).
+   Known actual result 2026-12-25: the trader dashboard was bound to its LAN
+   IP (`192.168.0.152:8000`) with no auth token — loopback checks fail and
+   the bind itself is a [FAIL] in §2. Fix: rebind to `127.0.0.1` + SSH tunnel
+   (recommended), or keep LAN only *after* the B1 auth fix and a set token.
+   Both scripts autodetect a LAN bind so checks still run either way.
 1. MT5 open, markets live, `term_trade_allowed=True`, XAUUSD.s spec unchanged.
 2. MT5 History: confirm real `.s` commission/swap → update
    `EST_COMM_PER_LOT_SIDE_USD` / `EST_SWAP_USD_PER_LOT_DAY` in `.env`

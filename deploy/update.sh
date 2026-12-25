@@ -27,6 +27,7 @@ set -euo pipefail
 REPO_DIR="${REPO_DIR:-/opt/gold-trader/app}"
 DATA_DIR="${DATA_DIR:-/opt/gold-trader/data}"
 ENV_FILE="${ENV_FILE:-/opt/gold-trader/.env}"
+DASH_URL_EXPLICIT="${DASH_URL:-}"
 DASH_URL="${DASH_URL:-http://127.0.0.1:8000}"
 BRIDGE_URL="${BRIDGE_URL:-http://127.0.0.1:5001}"
 BRIDGE_SVC="gold-trader-bridge.service"
@@ -73,6 +74,21 @@ else
   warn "venv missing at $REPO_DIR/venv — using system python3 for tests"
 fi
 command -v curl >/dev/null || die "curl not found"
+
+# Dashboard may be bound to a LAN IP only (not loopback): autodetect so the
+# posture / ACTIVE_GRID safety checks below actually run instead of skipping.
+if [[ -z "$DASH_URL_EXPLICIT" ]]; then
+  if ! curl -s --max-time 3 -o /dev/null "$DASH_URL/healthz" 2>/dev/null; then
+    DP="$(printf '%s' "$DASH_URL" | sed -E 's|.*:([0-9]+)(/.*)?$|\1')"
+    if command -v ss >/dev/null 2>&1; then
+      BIND_IP="$(ss -ltn 2>/dev/null | awk -v pp=":$DP" '$4 ~ pp"$" {print $4}' | head -1 | sed -E 's/:([0-9]+)$//' | tr -d '[]')"
+      if [[ -n "$BIND_IP" && "$BIND_IP" != "127.0.0.1" && "$BIND_IP" != "0.0.0.0" && "$BIND_IP" != "*" && "$BIND_IP" != "::" ]]; then
+        DASH_URL="http://$BIND_IP:$DP"
+        echo "NOTE: dashboard not on loopback — autodetected bind, using $DASH_URL (run deploy/server-check.sh section 2)"
+      fi
+    fi
+  fi
+fi
 
 # --------------------------------------- 1. current engine posture / state
 HEALTH_JSON="$(curl -s --max-time 3 "$DASH_URL/api/health" || true)"
