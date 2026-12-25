@@ -216,3 +216,32 @@ def test_recovery_outside_market_hours_is_single(tmp_path, sent, monkeypatch):
     assert w.check_health({"initialized": True, "connected": True}) == ["RECOVERED"]
     assert w.check_health({"initialized": True, "connected": True}) == []
     assert _kinds(sent).count("RECOVERED") == 1
+
+
+def _myt(y, mo, d, h, mi):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime(y, mo, d, h, mi, tzinfo=ZoneInfo("Asia/Kuala_Lumpur"))
+
+
+def test_market_schedule_pu_prime_winter():
+    from src.engine.watchdog import is_market_open as open_
+    # Monday 2027-01-04: closed until 06:00 reopen (old code said open at 00:00)
+    assert open_(_myt(2027, 1, 4, 0, 30)) is False
+    assert open_(_myt(2027, 1, 4, 5, 59)) is False
+    assert open_(_myt(2027, 1, 4, 6, 0)) is True
+    # Tue-Fri daily rollover pause 06:00-07:05 MYT
+    assert open_(_myt(2027, 1, 5, 5, 50)) is True    # pre-rollover still trading
+    assert open_(_myt(2027, 1, 5, 6, 30)) is False   # pause
+    assert open_(_myt(2027, 1, 5, 7, 10)) is True
+    # old 21:55-22:05 window no longer excluded
+    assert open_(_myt(2027, 1, 5, 21, 56)) is True
+    # Friday 2027-01-08: pause, then open
+    assert open_(_myt(2027, 1, 8, 6, 30)) is False
+    assert open_(_myt(2027, 1, 8, 12, 0)) is True
+    # Saturday 2027-01-09: session until 06:00, closed after
+    assert open_(_myt(2027, 1, 9, 5, 59)) is True
+    assert open_(_myt(2027, 1, 9, 6, 0)) is False
+    # Sunday 2027-01-10: closed all day
+    assert open_(_myt(2027, 1, 10, 12, 0)) is False
+    assert open_(_myt(2027, 1, 10, 23, 0)) is False

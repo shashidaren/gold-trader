@@ -23,20 +23,33 @@ ALERT_TYPES = [
 ]
 
 
+# PU Prime (MT5) session, Malaysia time. Winter (US EST) schedule:
+#   weekend close  Sat 06:00 MYT -> reopen Mon 06:00 MYT
+#   daily rollover pause 06:00-07:00 MYT (Tue-Fri), 5 min margin to 07:05.
+# In US DST (Mar-Nov) the rollover moves to 05:00 MYT: update
+# ROLLOVER_PAUSE_START_MIN / END_MIN then. Confirm on the first live week
+# from MT5 tick gaps before relying on it.
+WEEKEND_OPEN_MIN = 6 * 60        # Mon 06:00 MYT reopen; Sat 06:00 close
+ROLLOVER_PAUSE_START_MIN = 6 * 60
+ROLLOVER_PAUSE_END_MIN = 7 * 60 + 5
+
+
 def is_market_open(now: datetime | None = None) -> bool:
-    """Market open Mon-Fri MYT, excluding holidays. Rollover break excluded."""
+    """Market open per PU Prime schedule (MYT), excluding holidays and the daily rollover pause."""
     tz = ZoneInfo("Asia/Kuala_Lumpur")
     now = (now or datetime.now(tz)).astimezone(tz)
-    if now.weekday() >= 5:  # Sat/Sun
-        return False
     if now.strftime("%Y-%m-%d") in HOLIDAYS_MYT:
         return False
-    # Rollover break ~21:55-22:05 MYT (broker-dependent; conservative).
-    if now.hour == 21 and now.minute >= 55:
+    mins = now.hour * 60 + now.minute
+    wd = now.weekday()  # Mon=0 .. Sun=6
+    if wd == 6:                      # Sunday: closed all day
         return False
-    if now.hour == 22 and now.minute <= 5:
-        return False
-    return True
+    if wd == 0:                      # Monday: closed until reopen
+        return mins >= WEEKEND_OPEN_MIN
+    if wd == 5:                      # Saturday: Friday session ends at 06:00
+        return mins < WEEKEND_OPEN_MIN
+    # Tue-Fri: daily rollover pause
+    return not (ROLLOVER_PAUSE_START_MIN <= mins < ROLLOVER_PAUSE_END_MIN)
 
 
 class Watchdog:
