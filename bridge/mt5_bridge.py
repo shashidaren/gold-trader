@@ -14,6 +14,11 @@ Endpoints:
   GET  /health, /tick, /rates, /positions, /orders,
        /symbol-info, /account-info
   POST /order, /close, /modify
+
+POST /close closes a position with the OPPOSITE deal at the executable
+tick price (long -> SELL at bid, short -> BUY at ask) after looking the
+position direction up in MT5. The caller only sends {ticket, volume} and
+must never be trusted to imply a side.
 """
 
 from __future__ import annotations
@@ -102,6 +107,75 @@ def _mock_symbol_info() -> dict:
         "trade_stops_level": 20, "trade_freeze_level": 0,
         "filling_mode": 2, "mock": True,
     }
+
+
+# --- Close helper ---------------------------------------------------------
+# MT5 position.type: 0 = long (BUY), 1 = short (SELL). Closing is always the
+# OPPOSITE deal at the executable price -- long -> SELL at bid, short -> BUY
+# at ask. The engine/control callers only send {ticket, volume}, so the
+# direction MUST be read from the position. Never default to a side: a wrong
+# side does not close anything, it opens a new position in the other
+# direction on top of the one we meant to flatten.
+POSITION_TYPE_BUY = 0
+POSITION_TYPE_SELL = 1
+
+
+def _field(obj, name, default=None):
+    """Read one field from an MT5 named tuple or a plain dict."""
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def build_close_request(ticket: int, volume, position, tick,
+                        magic: int = MAGIC, filling: int = 2,
+                        deviation: int = 20):
+    """Build the DEAL that closes `position` at the live tick price.
+
+    Returns (request, None, side) on success, or (None, reason, None) when
+    the close cannot be built safely -- callers must report the reason and
+    must NOT fall back to a guessed side.
+    """
+    if mt5 is None:
+        return None, "mt5_unavailable", None
+    if position is None:
+        return None, "position_not_found", None
+    ptype = _field(position, "type")
+    if ptype == POSITION_TYPE_BUY:            # long -> sell the bid
+        side, price_key, order_type = "SELL", "bid", mt5.ORDER_TYPE_SELL
+    elif ptype == POSITION_TYPE_SELL:         # short -> buy the ask
+        side, price_key, order_type = "BUY", "ask", mt5.ORDER_TYPE_BUY
+    else:
+        return None, f"unknown_position_type={ptype!r}", None
+
+    pos_volume = float(_field(position, "volume", 0.0) or 0.0)
+    try:
+        vol = pos_volume if volume is None else float(volume)
+    except (TypeError, ValueError):
+        return None, f"bad_volume={volume!r}", None
+    if pos_volume > 0:
+        vol = min(vol, pos_volume)   # over-close would reverse the position
+    if vol <= 0:
+        return None, "zero_volume", None
+
+    price = _field(tick, price_key) if tick is not None else None
+    if not price or float(price) <= 0:
+        return None, f"no_{price_key}_price", None
+
+    return {
+        "action": mt5.TRADE_ACTION_DEAL,
+        "symbol": _field(position, "symbol", SYMBOL),
+        "position": int(ticket),
+        "volume": round(vol, 2),
+        "type": order_type,
+        "price": round(float(price), 2),
+        "deviation": int(deviation),
+        "magic": int(_field(position, "magic", magic) or magic),
+        "type_filling": int(filling),
+        "comment": "close-by-opposite-deal",
+    }, None, side
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -286,14 +360,41 @@ class Handler(BaseHTTPRequestHandler):
                     "retcode": res.retcode, "deal": res.deal,
                     "order": res.order, "comment": res.comment})
             if parsed.path == "/close":
-                res = mt5.order_send({
-                    "action": mt5.TRADE_ACTION_DEAL,
-                    "position": int(payload["ticket"]),
-                    "volume": float(payload.get("volume", 0.01)),
-                    "type": mt5.ORDER_TYPE_SELL,
-                    "price": 0.0, "magic": MAGIC,
-                    "type_filling": 2})
-                return self._send(200, {"retcode": res.retcode})
+                try:
+                    ticket = int(payload["ticket"])
+                except (KeyError, TypeError, ValueError):
+                    return self._send(400, {"error": "missing_or_invalid_ticket"})
+                try:
+                    found = mt5.positions_get(ticket=ticket)
+                except Exception as exc:
+                    return self._send(500, {"error": f"positions_get: {exc}",
+                                            "ticket": ticket})
+                position = found[0] if found else None
+                if position is None:
+                    return self._send(404, {"error": "position_not_found",
+                                            "ticket": ticket})
+                symbol = _field(position, "symbol", SYMBOL)
+                req, why, side = build_close_request(
+                    ticket, payload.get("volume"), position,
+                    mt5.symbol_info_tick(symbol),
+                    filling=int(payload.get("filling", 2)),
+                    deviation=int(payload.get("deviation", 20)))
+                if req is None:
+                    return self._send(409, {"error": why, "ticket": ticket,
+                                            "closed": False})
+                res = mt5.order_send(req)
+                if res is None:
+                    return self._send(502, {
+                        "error": "order_send_returned_None",
+                        "last_error": mt5.last_error(),
+                        "ticket": ticket, "closed": False})
+                return self._send(200, {
+                    "ticket": ticket, "closed": True, "side": side,
+                    "volume": req["volume"], "price": req["price"],
+                    "retcode": res.retcode,
+                    "deal": getattr(res, "deal", None),
+                    "order": getattr(res, "order", None),
+                    "comment": getattr(res, "comment", "")})
             if parsed.path == "/modify":
                 res = mt5.order_send({
                     "action": mt5.TRADE_ACTION_SLTP,
