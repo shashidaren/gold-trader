@@ -22,6 +22,15 @@ def default_state() -> dict:
         "daily_date": datetime.now(timezone.utc).date().isoformat(),
         "circuit_breaker": False,
         "updated_at": datetime.now(timezone.utc).isoformat(),
+        # Grid-manager runtime (src/engine/manager.py)
+        "status": "IDLE",  # IDLE|WAITING_FOR_RANGE|ACTIVE_GRID|PAUSED|STOPPED
+        "grid": None,            # armed-grid runtime bookkeeping
+        "paper_positions": [],   # DRY_RUN simulated positions (scoped)
+        "paper_ticket_seq": -1000,
+        "paper_open_seq": 0,
+        "events": [],            # last N manager events
+        "manager": {},           # dashboard snapshot (banner, levels, pnl)
+        "reconcile": None,       # startup reconciliation report
     }
 
 

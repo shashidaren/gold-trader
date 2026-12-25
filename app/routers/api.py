@@ -1,18 +1,15 @@
 """JSON API: tick/rates/positions/orders/preview/macro/state/arm."""
 from __future__ import annotations
 
-import time
-from datetime import datetime, timezone
-
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from src.engine.atr import atr_readout
 from src.engine.config import settings
 from src.engine.grid import plan_layers, weighted_average_entry
 from src.engine.macro import load_events, macro_status
+from src.engine.manager import tick_age_seconds
 from src.engine.risk import basket_net_pnl, evaluate_entry
-from src.engine.state import save_state
 
 router = APIRouter()
 
@@ -39,16 +36,7 @@ def _bridge(request: Request):
 
 
 def _tick_age(tick: dict | None) -> float:
-    if not tick:
-        return 9999.0
-    t = tick.get("time")
-    if not t:
-        return 0.0
-    try:
-        ts = datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp()
-        return max(0.0, time.time() - ts)
-    except Exception:
-        return 0.0
+    return tick_age_seconds(tick)
 
 
 def _atr(request: Request):
@@ -58,26 +46,42 @@ def _atr(request: Request):
     return atr_readout(rates, settings.atr_period), rates
 
 
+def _manager(request: Request):
+    return getattr(request.app.state, "manager", None)
+
+
 def _preview_logic(request: Request, direction: str, range_low: float, range_high: float, entry_price: float | None, volume: float):
     b = _bridge(request)
     tick = b.tick(settings.mt5_symbol) if b else None
     health = b.health() if b else None
     account = b.account_info() if b else None
     atr_info, _rates = _atr(request)
+    direction = direction.upper()
     bid = float((tick or {}).get("bid", 3637.0))
     ask = float((tick or {}).get("ask", bid + 0.25))
     spread = int((tick or {}).get("spread_points", max(0, round((ask - bid) / 0.01))))
-    mid = (bid + ask) / 2 if tick else 3637.25
-    entry = entry_price if entry_price is not None else mid
-    # clamp entry into range for preview
-    entry = min(max(entry, range_low), range_high)
+    # Live executable entry price (SELL hits bid, BUY lifts ask).
+    live_entry = ask if direction == "BUY" else bid
+    in_range = (range_low - 1e-9 <= live_entry <= range_high + 1e-9) \
+        if tick else False
+    # NEVER silently clamp the entry (rule 1): out-of-range is reported, and
+    # `entry` below is only the *projected first-touch* price for level math.
+    if entry_price is not None:
+        entry = entry_price
+    elif in_range:
+        entry = live_entry
+    else:
+        entry = min(max(live_entry, range_low), range_high)  # projection only
+    projected_only = entry_price is None and not in_range
     free_margin = float((account or health or {}).get("free_margin", 283.35))
     leverage = int((account or health or {}).get("leverage", 500))
     term_allowed = bool((health or {}).get("term_trade_allowed", False))
     positions_data = b.positions(settings.mt5_symbol, settings.mt5_magic) if b else None
-    positions = (positions_data or {}).get("positions", [])
+    positions = [p for p in (positions_data or {}).get("positions", [])
+                 if p.get("symbol", settings.mt5_symbol) == settings.mt5_symbol
+                 and int(p.get("magic", settings.mt5_magic)) == settings.mt5_magic]
     result = evaluate_entry(
-        direction=direction.upper(), entry_price=entry, volume=volume,
+        direction=direction, entry_price=entry, volume=volume,
         leverage=leverage, free_margin=free_margin,
         atr_5m=atr_info["atr"], spread_points=spread,
         max_spread_points=settings.max_spread_points,
@@ -93,13 +97,34 @@ def _preview_logic(request: Request, direction: str, range_low: float, range_hig
         min_net_profit_usd=settings.min_net_profit_usd,
     )
     layers = plan_layers(direction, entry, settings.grid_step_price, range_low, range_high, volume, settings.max_layers)
+    grid_mode = settings.max_layers > 1
     return {
-        "direction": direction.upper(), "range_low": range_low, "range_high": range_high,
-        "entry_price": round(entry, 2), "bid": bid, "ask": ask, "spread_points": spread,
+        "direction": direction, "range_low": range_low, "range_high": range_high,
+        "entry_price": round(entry, 2),
+        "live_entry_price": round(live_entry, 2) if tick else None,
+        "in_range": in_range,
+        "projected_entry_only": projected_only,
+        "entry_note": ("Price is INSIDE the range — L1 can fill at market."
+                       if in_range else
+                       ("Live price OUTSIDE the range — if you arm, the grid "
+                        "stays WAITING_FOR_RANGE; the price shown is only the "
+                        "projected first-touch level, NOT a clamped entry."
+                        if tick else
+                        "No tick from bridge — cannot evaluate live price.")),
+        "bid": bid, "ask": ask, "spread_points": spread,
         "atr": atr_info, "ok": result.ok, "reason": result.reason,
         "required_margin": round(result.required_margin, 2),
         "sl_distance": round(result.sl_distance, 2), "risk_usd": round(result.risk_usd, 2),
-        "sl_price": round(entry - result.sl_distance, 2) if direction.upper() == "BUY" else round(entry + result.sl_distance, 2),
+        # Rule 3: in grid mode there is NO per-leg ATR SL — basket protects.
+        "sl_mode": ("basket" if grid_mode else "per_leg"),
+        "sl_price": (None if grid_mode else
+                     round(entry - result.sl_distance, 2) if direction == "BUY"
+                     else round(entry + result.sl_distance, 2)),
+        "sl_note": ("Grid mode: NO per-leg SL. Basket SL "
+                    f"${settings.basket_sl_usd:.0f} + Daily Loss Cap "
+                    f"${settings.daily_loss_cap_usd:.0f} protect while "
+                    "layers build; SL moves to BE+fees after TP1 partial."
+                    if grid_mode else "Single-leg mode: per-leg ATR SL."),
         "fee_buffer_usd": round(result.fee_buffer, 4),
         "breakeven_price": round(result.breakeven_price, 2),
         "tp1_price": round(result.tp1_price, 2), "tp2_price": round(result.tp2_price, 2),
@@ -138,10 +163,18 @@ def rates(request: Request, count: int = 60):
 def positions(request: Request):
     b = _bridge(request)
     data = b.positions(settings.mt5_symbol, settings.mt5_magic) if b else {"positions": []}
-    pos = (data or {}).get("positions", [])
-    net = basket_net_pnl(pos, settings.est_comm_per_lot_side_usd)
-    return {"positions": pos, "net_pnl_after_fees": round(net, 2),
-            "weighted_avg_entry": weighted_average_entry(pos) if pos else None}
+    pos = [p for p in (data or {}).get("positions", [])
+           if p.get("symbol", settings.mt5_symbol) == settings.mt5_symbol
+           and int(p.get("magic", settings.mt5_magic)) == settings.mt5_magic]
+    # DRY_RUN: surface the manager's paper basket (labeled simulated).
+    paper = list(request.app.state.engine_state.get("paper_positions", [])) \
+        if settings.dry_run else []
+    shown = pos + paper
+    net = basket_net_pnl(shown, settings.est_comm_per_lot_side_usd)
+    return {"positions": shown, "live_positions": len(pos),
+            "paper_positions": len(paper),
+            "net_pnl_after_fees": round(net, 2),
+            "weighted_avg_entry": weighted_average_entry(shown) if shown else None}
 
 
 @router.get("/orders")
@@ -172,6 +205,18 @@ def state(request: Request):
     return request.app.state.engine_state
 
 
+@router.get("/manager")
+def manager_status(request: Request):
+    """Live grid-manager snapshot: status machine, banner, levels, events."""
+    st = request.app.state.engine_state
+    return {"status": st.get("status", "IDLE"),
+            "manager": st.get("manager", {}),
+            "armed": st.get("armed"),
+            "grid": st.get("grid"),
+            "events": st.get("events", [])[-10:],
+            "reconcile": st.get("reconcile")}
+
+
 @router.post("/arm")
 def arm(req: ArmRequest, request: Request):
     if not req.confirm:
@@ -180,35 +225,60 @@ def arm(req: ArmRequest, request: Request):
         return {"ok": False, "reason": "direction must be BUY or SELL"}
     if req.range_high <= req.range_low:
         return {"ok": False, "reason": "range_high must be > range_low"}
-    preview = _preview_logic(request, req.direction, req.range_low, req.range_high, req.entry_price, req.volume)
-    state = request.app.state.engine_state
-    if state.get("paused"):
-        return {"ok": False, "reason": "Entries paused", "preview": preview}
-    # Persist armed grid (dry-run or live)
-    state["armed"] = {
-        "direction": req.direction.upper(), "range_low": req.range_low,
-        "range_high": req.range_high, "entry_price": preview["entry_price"],
-        "volume": req.volume, "layers": preview["layers"],
-        "sl_distance": preview["sl_distance"], "tp1": preview["tp1_price"],
-        "tp2": preview["tp2_price"], "breakeven": preview["breakeven_price"],
-        "armed_at": datetime.now(timezone.utc).isoformat(),
-        "dry_run": settings.dry_run,
+    preview = _preview_logic(request, req.direction, req.range_low,
+                             req.range_high, req.entry_price, req.volume)
+    mgr = _manager(request)
+    if mgr is None:  # tests / degraded mode without lifespan
+        return {"ok": False, "reason": "grid manager not running",
+                "preview": preview}
+    # The manager owns ALL entries from here: it will WAITING_FOR_RANGE
+    # until price trades inside [low, high] — never a blind market entry,
+    # never a clamped entry price, never chasing.
+    res = mgr.arm_grid(req.direction, req.range_low, req.range_high,
+                       req.volume)
+    if not res.get("ok"):
+        return {"ok": False, "reason": res.get("reason", "arm failed"),
+                "preview": preview}
+    mgr.tick()  # immediately reflect in-range / gating status + banner
+    st = request.app.state.engine_state
+    return {
+        "ok": True, "dry_run": settings.dry_run,
+        "status": st.get("status"),
+        "preview": preview, "order_result": None,
+        "message": (f"Grid armed ({st.get('status')}). "
+                    + ("DRY RUN — simulation only, no live order. "
+                       if settings.dry_run else "")
+                    + ("Price is inside the range — L1 fills on next tick "
+                       "if spread/tick gates pass."
+                       if preview["in_range"] else
+                       "Price is OUTSIDE the range — the engine will wait "
+                       "(WAITING_FOR_RANGE, banner shown). No entry, no "
+                       "chasing until price trades inside.")),
     }
-    state["layers_opened"] = 1 if preview["layers"] else 0
-    save_state(settings.state_path, state)
-    # Live order only if truly live; bridge also gates.
-    order_result = None
-    if not settings.dry_run and settings.trading_enabled and preview["ok"]:
-        b = _bridge(request)
-        tick = b.tick(settings.mt5_symbol) if b else None
-        price = float((tick or {}).get("ask" if req.direction.upper() == "BUY" else "bid", preview["entry_price"]))
-        sl = preview["sl_price"]; tp = preview["tp1_price"]
-        order_result = b.order({
-            "symbol": settings.mt5_symbol, "volume": req.volume,
-            "type": req.direction.upper(), "price": price, "sl": sl, "tp": tp,
-            "magic": settings.mt5_magic, "deviation": settings.mt5_deviation_points,
-            "filling": settings.mt5_filling_mode,
-        }) if b else None
-    return {"ok": True, "dry_run": settings.dry_run, "preview": preview,
-            "order_result": order_result,
-            "message": "Grid armed in DRY RUN (simulation only, no live order)." if settings.dry_run else "Grid armed."}
+
+
+class MockControlRequest(BaseModel):
+    price: float | None = None
+    spread_points: int | None = None
+    age_s: float | None = None
+
+
+@router.post("/mock/{action}")
+def mock_control(action: str, request: Request,
+                 req: MockControlRequest | None = None):
+    """DRY_RUN-only convenience: forward scenario controls to the mock bridge.
+
+    Browser-facing code calls this relative URL; the dashboard proxies to
+    the bridge host (browser never talks to 127.0.0.1:5001 directly).
+    """
+    if not settings.dry_run:
+        return {"ok": False, "reason": "mock controls are DRY_RUN only"}
+    if action not in ("price", "spread", "tick-age", "reset"):
+        return {"ok": False, "reason": "unknown mock control"}
+    b = _bridge(request)
+    if b is None:
+        return {"ok": False, "reason": "no bridge configured"}
+    payload = ({k: v for k, v in req.model_dump().items() if v is not None}
+               if req else {})
+    res = b._post(f"/mock/{action}", payload)
+    return res or {"ok": False, "reason": "bridge unreachable or not mock mode"}

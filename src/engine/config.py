@@ -40,6 +40,7 @@ class Settings(BaseModel):
     # Runtime
     app_host: str = "127.0.0.1"
     app_port: int = 8000
+    manager_tick_interval_s: float = 1.0  # grid-manager loop cadence
     bridge_host: str = "127.0.0.1"
     bridge_port: int = 5001
     bridge_timeout_s: float = 5.0
@@ -110,6 +111,8 @@ def load_settings() -> Settings:
         in ("1", "true", "yes"),
         app_host=_get("APP_HOST", "127.0.0.1"),
         app_port=int(_get("APP_PORT", "8000")),
+        manager_tick_interval_s=float(
+            _get("MANAGER_TICK_INTERVAL_S", "1.0")),
         bridge_host=_get("BRIDGE_HOST", "127.0.0.1"),
         bridge_port=int(_get("BRIDGE_PORT", "5001")),
         bridge_timeout_s=float(_get("BRIDGE_TIMEOUT_S", "5")),

@@ -18,9 +18,13 @@ class StopAllRequest(BaseModel):
 def pause_entries(request: Request):
     state = request.app.state.engine_state
     state["paused"] = not state.get("paused", False)
+    mgr = getattr(request.app.state, "manager", None)
+    if mgr is not None:
+        mgr.on_pause_toggled()
     save_state(settings.state_path, state)
     return {"ok": True, "paused": state["paused"],
-            "message": "New L1/L2/L3 blocked; existing positions untouched." if state["paused"] else "Entries resumed."}
+            "status": state.get("status"),
+            "message": "New L1/L2/L3 blocked; protective exits (TP/BE/trail/Basket SL/Daily Cap) stay active." if state["paused"] else "Entries resumed."}
 
 
 @router.post("/stop-all")
@@ -28,10 +32,9 @@ def stop_all(req: StopAllRequest, request: Request):
     state = request.app.state.engine_state
     # Always persist disarmed state
     state["trading_enabled"] = False
-    state["armed"] = None
     state["paused"] = True
-    save_state(settings.state_path, state)
     closed = []
+    mgr = getattr(request.app.state, "manager", None)
     if req.confirm:
         b = request.app.state.bridge
         data = b.positions(settings.mt5_symbol, settings.mt5_magic) if b else {"positions": []}
@@ -40,7 +43,14 @@ def stop_all(req: StopAllRequest, request: Request):
             if int(p.get("magic", settings.mt5_magic)) == settings.mt5_magic:
                 res = b.close({"ticket": p.get("ticket"), "volume": p.get("volume", 0.01)}) if b else None
                 closed.append({"ticket": p.get("ticket"), "result": res})
+    if mgr is not None:
+        mgr.on_stop_all(close_confirmed=req.confirm)
+    else:
+        state["armed"] = None
+        state["status"] = "STOPPED"
+    save_state(settings.state_path, state)
+    if req.confirm:
         return {"ok": True, "stopped": True, "closed": closed,
-                "message": "TRADING_ENABLED=false persisted; magic-scoped positions closed (explicit confirm)."}
+                "message": "TRADING_ENABLED=false persisted; status STOPPED; magic-scoped positions closed (explicit confirm)."}
     return {"ok": True, "stopped": True, "closed": [],
-            "message": "TRADING_ENABLED=false persisted. Re-send with confirm=true to close magic-scoped positions. Manual phone-MT5 trades untouched."}
+            "message": "TRADING_ENABLED=false persisted; status STOPPED. Re-send with confirm=true to close magic-scoped positions. Manual phone-MT5 trades untouched."}
