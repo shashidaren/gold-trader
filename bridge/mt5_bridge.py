@@ -1,0 +1,283 @@
+"""Wine-side MT5 bridge — HTTP/JSON listener on 127.0.0.1 only.
+
+Runs under Wine Python 3.11.9 (WINEPREFIX=/opt/mt5-wine, DISPLAY=:1).
+Uses stdlib http.server only (no extra Wine deps).
+
+Modes:
+  - Real MT5: imports MetaTrader5, initializes, serves live data.
+  - Mock (MOCK_BRIDGE=1 or MT5 unavailable): serves simulated XAUUSD.s
+    ticks/rates/positions so dry-run + scenario simulation work while
+    markets are closed. POST /order is blocked unless DRY_RUN=false
+    AND term_trade_allowed=True (mock reports False by default).
+
+Endpoints:
+  GET  /health, /tick, /rates, /positions, /orders,
+       /symbol-info, /account-info
+  POST /order, /close, /modify
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HOST = os.getenv("BRIDGE_HOST", "127.0.0.1")
+PORT = int(os.getenv("BRIDGE_PORT", "5001"))
+SYMBOL = os.getenv("MT5_SYMBOL", "XAUUSD.s")
+MAGIC = int(os.getenv("MT5_MAGIC", "37571431"))
+DRY_RUN = os.getenv("DRY_RUN", "true").lower() in ("1", "true", "yes")
+MOCK = os.getenv("MOCK_BRIDGE", "0") == "1"
+
+# --- Mock state (simulated XAUUSD.s) ---
+_mock_price = 3637.00
+_mock_positions: list[dict] = []
+_mock_orders: list[dict] = []
+
+try:
+    import MetaTrader5 as mt5  # type: ignore
+    _MT5_AVAILABLE = True
+except Exception:
+    mt5 = None  # type: ignore
+    _MT5_AVAILABLE = False
+
+USE_MOCK = MOCK or not _MT5_AVAILABLE
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _mock_tick() -> dict:
+    return {
+        "symbol": SYMBOL,
+        "bid": round(_mock_price - 0.10, 2),
+        "ask": round(_mock_price + 0.15, 2),
+        "spread_points": 25,
+        "time": _now_iso(),
+        "time_msc": int(time.time() * 1000),
+        "mock": True,
+    }
+
+
+def _mock_rates(count: int) -> list[dict]:
+    rates = []
+    price = _mock_price
+    for i in range(count):
+        o = price
+        c = o + (0.5 if i % 2 == 0 else -0.3)
+        h = max(o, c) + 0.4
+        l = min(o, c) - 0.4
+        rates.append({
+            "time": _now_iso(), "open": round(o, 2),
+            "high": round(h, 2), "low": round(l, 2),
+            "close": round(c, 2), "tick_volume": 100,
+            "spread": 25, "volume": 0,
+        })
+        price = c
+    return rates
+
+
+def _mock_health() -> dict:
+    return {
+        "initialized": True, "connected": True,
+        "account_server": "PUPrime-Live 4 - Hedge",
+        "balance": 283.35, "equity": 283.35,
+        "free_margin": 283.35, "leverage": 500,
+        "term_trade_allowed": False,  # holiday posture
+        "mock": True, "dry_run": DRY_RUN,
+    }
+
+
+def _mock_symbol_info() -> dict:
+    return {
+        "symbol": SYMBOL, "digits": 2, "contract_size": 100.0,
+        "volume_min": 0.01, "volume_max": 100.0, "volume_step": 0.01,
+        "trade_stops_level": 20, "trade_freeze_level": 0,
+        "filling_mode": 2, "mock": True,
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):  # quiet logs
+        pass
+
+    def _send(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        if length == 0:
+            return {}
+        try:
+            return json.loads(self.rfile.read(length))
+        except Exception:
+            return {}
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        path = parsed.path
+        if USE_MOCK:
+            if path == "/health":
+                return self._send(200, _mock_health())
+            if path == "/tick":
+                return self._send(200, _mock_tick())
+            if path == "/rates":
+                count = int(qs.get("count", ["50"])[0])
+                return self._send(200, {"rates": _mock_rates(count),
+                                        "mock": True})
+            if path == "/positions":
+                return self._send(200, {"positions": _mock_positions,
+                                        "mock": True})
+            if path == "/orders":
+                return self._send(200, {"orders": _mock_orders,
+                                        "mock": True})
+            if path == "/symbol-info":
+                return self._send(200, _mock_symbol_info())
+            if path == "/account-info":
+                return self._send(200, {"balance": 283.35,
+                                        "free_margin": 283.35,
+                                        "leverage": 500, "mock": True})
+            return self._send(404, {"error": "not found"})
+        # Real MT5 path (trader host, Wine).
+        try:
+            if path == "/health":
+                ti = mt5.terminal_info()
+                ai = mt5.account_info()
+                return self._send(200, {
+                    "initialized": bool(ti and ti._asdict().get("trade_allowed", True)),
+                    "connected": bool(ti and ti.connected),
+                    "account_server": ai.server if ai else "",
+                    "balance": ai.balance if ai else 0.0,
+                    "free_margin": ai.margin_free if ai else 0.0,
+                    "leverage": ai.leverage if ai else 500,
+                    "term_trade_allowed": bool(ti.trade_allowed) if ti else False,
+                })
+            if path == "/tick":
+                t = mt5.symbol_info_tick(qs.get("symbol", [SYMBOL])[0])
+                return self._send(200, {
+                    "bid": t.bid, "ask": t.ask,
+                    "spread_points": int((t.ask - t.bid) / 0.01),
+                    "time": datetime.fromtimestamp(t.time, timezone.utc).isoformat(),
+                    "time_msc": t.time_msc,
+                })
+            if path == "/rates":
+                tf = qs.get("timeframe", ["M5"])[0]
+                count = int(qs.get("count", ["50"])[0])
+                tf_map = {"M1": mt5.TIMEFRAME_M1, "M5": mt5.TIMEFRAME_M5}
+                rates = mt5.copy_rates_from_pos(
+                    qs.get("symbol", [SYMBOL])[0],
+                    tf_map.get(tf, mt5.TIMEFRAME_M5), 0, count)
+                return self._send(200, {"rates": [
+                    {"time": datetime.fromtimestamp(r[0], timezone.utc).isoformat(),
+                     "open": r[1], "high": r[2], "low": r[3],
+                     "close": r[4], "tick_volume": r[5],
+                     "spread": r[6], "volume": r[7]} for r in rates]})
+            if path == "/positions":
+                sym = qs.get("symbol", [SYMBOL])[0]
+                magic = int(qs.get("magic", [MAGIC])[0])
+                pos = mt5.positions_get(symbol=sym)
+                return self._send(200, {"positions": [
+                    {"ticket": p.ticket, "type": p.type,
+                     "volume": p.volume, "price_open": p.price_open,
+                     "profit": p.profit, "swap": p.swap,
+                     "magic": p.magic, "symbol": p.symbol}
+                    for p in (pos or []) if p.magic == magic]})
+            if path == "/orders":
+                sym = qs.get("symbol", [SYMBOL])[0]
+                magic = int(qs.get("magic", [MAGIC])[0])
+                ords = mt5.orders_get(symbol=sym)
+                return self._send(200, {"orders": [
+                    {"ticket": o.ticket, "type": o.type,
+                     "volume": o.volume_initial, "price_open": o.price_open,
+                     "magic": o.magic, "symbol": o.symbol}
+                    for o in (ords or []) if o.magic == magic]})
+            if path == "/symbol-info":
+                si = mt5.symbol_info(qs.get("symbol", [SYMBOL])[0])
+                return self._send(200, {
+                    "digits": si.digits, "contract_size": si.trade_contract_size,
+                    "volume_min": si.volume_min, "volume_max": si.volume_max,
+                    "volume_step": si.volume_step,
+                    "trade_stops_level": si.trade_stops_level,
+                    "trade_freeze_level": si.trade_freeze_level,
+                    "filling_mode": si.filling_mode})
+            if path == "/account-info":
+                ai = mt5.account_info()
+                return self._send(200, {
+                    "balance": ai.balance, "equity": ai.equity,
+                    "margin": ai.margin, "free_margin": ai.margin_free,
+                    "leverage": ai.leverage})
+            return self._send(404, {"error": "not found"})
+        except Exception as exc:
+            return self._send(500, {"error": str(exc)})
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        payload = self._read_json()
+        # Gate: DRY_RUN=false AND term_trade_allowed=True.
+        term_allowed = False
+        if not USE_MOCK:
+            try:
+                ti = mt5.terminal_info()
+                term_allowed = bool(ti.trade_allowed) if ti else False
+            except Exception:
+                term_allowed = False
+        if DRY_RUN or not term_allowed:
+            return self._send(403, {
+                "error": "blocked: DRY_RUN or term_trade_allowed=False",
+                "dry_run": DRY_RUN, "term_trade_allowed": term_allowed})
+        if USE_MOCK:
+            return self._send(200, {"retcode": 10009, "mock": True,
+                                    "comment": "mock fill"})
+        try:
+            if parsed.path == "/order":
+                req = {
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "symbol": payload.get("symbol", SYMBOL),
+                    "volume": float(payload.get("volume", 0.01)),
+                    "type": mt5.ORDER_TYPE_BUY if payload.get("type") == "BUY"
+                    else mt5.ORDER_TYPE_SELL,
+                    "price": float(payload.get("price", 0.0)),
+                    "sl": float(payload.get("sl", 0.0)),
+                    "tp": float(payload.get("tp", 0.0)),
+                    "magic": int(payload.get("magic", MAGIC)),
+                    "deviation": int(payload.get("deviation", 20)),
+                    "type_filling": int(payload.get("filling", 2)),
+                }
+                res = mt5.order_send(req)
+                return self._send(200, {
+                    "retcode": res.retcode, "deal": res.deal,
+                    "order": res.order, "comment": res.comment})
+            if parsed.path == "/close":
+                res = mt5.order_send({
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "position": int(payload["ticket"]),
+                    "volume": float(payload.get("volume", 0.01)),
+                    "type": mt5.ORDER_TYPE_SELL,
+                    "price": 0.0, "magic": MAGIC,
+                    "type_filling": 2})
+                return self._send(200, {"retcode": res.retcode})
+            if parsed.path == "/modify":
+                res = mt5.order_send({
+                    "action": mt5.TRADE_ACTION_SLTP,
+                    "position": int(payload["ticket"]),
+                    "sl": float(payload.get("sl", 0.0)),
+                    "tp": float(payload.get("tp", 0.0))})
+                return self._send(200, {"retcode": res.retcode})
+            return self._send(404, {"error": "not found"})
+        except Exception as exc:
+            return self._send(500, {"error": str(exc)})
+
+
+if __name__ == "__main__":
+    print(f"MT5 bridge on {HOST}:{PORT} mock={USE_MOCK} dry_run={DRY_RUN}")
+    HTTPServer((HOST, PORT), Handler).serve_forever()

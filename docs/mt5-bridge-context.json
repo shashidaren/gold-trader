@@ -1,0 +1,17 @@
+{
+  "account_server": "PUPrime-Live 4 - Hedge",
+  "balance_usd": 283.35,
+  "symbol": "XAUUSD.s",
+  "digits": 2,
+  "contract_size": 100.0,
+  "volume_min": 0.01,
+  "volume_max": 100.0,
+  "volume_step": 0.01,
+  "trade_stops_level": 20,
+  "trade_freeze_level": 0,
+  "filling_mode": 2,
+  "leverage": 500,
+  "magic": 37571431,
+  "timeframe": "M5",
+  "posture_2026_12_25": {"dry_run": true, "trading_enabled": false, "term_trade_allowed": false}
+}

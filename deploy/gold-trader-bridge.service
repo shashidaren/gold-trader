@@ -1,0 +1,31 @@
+# Gold Trader MT5 bridge (127.0.0.1:5001).
+# DEFAULT = mock simulation (safe while markets closed / DRY_RUN=true).
+# Monday live switch: see docs/deployment.md — swap ExecStart to the Wine
+# Python line in the comments below, set DRY_RUN=false in /opt/gold-trader/.env
+# ONLY when term_trade_allowed=True in MT5. The bridge itself still 403s
+# POST /order while DRY_RUN=true or term_trade_allowed=False.
+[Unit]
+Description=Gold Trader MT5 Bridge (Wine side, dry-run mock by default)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/gold-trader/app
+EnvironmentFile=/opt/gold-trader/.env
+Environment=DRY_RUN=true
+Environment=TRADING_ENABLED=false
+Environment=MOCK_BRIDGE=1
+ExecStart=/opt/gold-trader/app/venv/bin/python bridge/mt5_bridge.py
+Restart=on-failure
+RestartSec=5
+
+# --- LIVE Wine variant (Monday, after checks in docs/deployment.md) ---
+# Environment=WINEPREFIX=/opt/mt5-wine
+# Environment=DISPLAY=:1
+# Environment=MOCK_BRIDGE=0
+# ExecStart=/usr/bin/wine /opt/mt5-wine/drive_c/Python311/python.exe bridge/mt5_bridge.py
+# (Adjust the python.exe path to your Wine Python install if different.)
+
+[Install]
+WantedBy=multi-user.target
