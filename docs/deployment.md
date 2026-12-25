@@ -18,7 +18,7 @@ chmod 600 /opt/gold-trader/.env
 cd /opt/gold-trader/app
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
-./venv/bin/python -m pytest tests/ -q    # expect 26 passed
+./venv/bin/python -m pytest tests/ -q    # expect 30 passed
 ```
 
 ## 2. Install the services
@@ -44,9 +44,12 @@ Either way the domain is a **public front door**. Before Monday live, auth
 must cover *every* path, in this order of speed:
 1. **Proxy-level auth** (Cloudflare Access, or nginx/Caddy basic auth) —
    fastest containment; covers `/control/*` and `/ws/live` too. Recommended.
-2. **App token auth** — B1 fix pending: today only `/api/*` is guarded and
-   the frontend has no token entry. Setting `DASHBOARD_AUTH_TOKEN` alone is
-   NOT sufficient (and breaks the UI) until B1 is fixed.
+2. **App token auth (B1 fixed in code)** — middleware is now default-deny:
+   with `DASHBOARD_AUTH_TOKEN` set in `.env` (+ dashboard restart), every
+   path except the page shell, `/static/*` and `/healthz` requires the
+   token (`x-auth-token` header, Bearer, or `?token=` for `/ws/live`).
+   The browser prompts once on 401 and remembers it (localStorage).
+   Keep proxy auth too if your front door offers it (defence in depth).
 
 Identify the front door on the trader:
 ```bash

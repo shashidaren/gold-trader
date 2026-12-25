@@ -8,7 +8,7 @@
 #
 # Usage:
 #   ./deploy/server-check.sh                     # full read-only checklist
-#   ./deploy/server-check.sh --run-tests         # + pytest suite (26 tests, ~1s)
+#   ./deploy/server-check.sh --run-tests         # + pytest suite (30 tests, ~1s)
 #   ./deploy/server-check.sh --telegram-test     # + validate bot token (getMe)
 #                                                #   and send ONE test message
 #   ./deploy/server-check.sh --probe-order-gate  # + POST /order probe, only
@@ -378,10 +378,14 @@ sys.exit(0 if (m and 'ORDER_TYPE_SELL' in m.group(0) and 'ORDER_TYPE_BUY' not in
 else
   ok "B2 pattern not found in bridge /close (fixed, or code changed — verify manually)"
 fi
-if grep -q 'startswith("/api")' "$APP_DIR/app/main.py" 2>/dev/null; then
-  warn "B1 present in this checkout: auth middleware only guards /api/* (not /control, not /ws) — keep 127.0.0.1 + SSH tunnel until fixed"
+if grep -q 'PUBLIC_PATHS' "$APP_DIR/app/main.py" 2>/dev/null && grep -q 'query_params' "$APP_DIR/app/routers/dashboard.py" 2>/dev/null; then
+  if [[ -n "$AUTH_TOKEN" ]]; then
+    ok "B1 fix present (allowlist middleware covers /api + /control, ws token check) and DASHBOARD_AUTH_TOKEN is SET"
+  else
+    warn "B1 fix present in code but DASHBOARD_AUTH_TOKEN is empty — set a strong token in .env and restart the dashboard"
+  fi
 else
-  ok "B1 pattern not found (auth scope changed — verify manually)"
+  warn "B1 present in this checkout: auth middleware only guards /api/* (not /control, not /ws) — keep 127.0.0.1 + SSH tunnel until fixed"
 fi
 
 # ------------------------------------------------------------ 7. opt-in gates

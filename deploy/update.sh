@@ -91,7 +91,13 @@ if [[ -z "$DASH_URL_EXPLICIT" ]]; then
 fi
 
 # --------------------------------------- 1. current engine posture / state
-HEALTH_JSON="$(curl -s --max-time 3 "$DASH_URL/api/health" || true)"
+# If a dashboard token is set, posture checks need it or they 401 -> skipped.
+CURL_AUTH=()
+if [[ -f "$ENV_FILE" ]]; then
+  _TOK="$(grep -E '^DASHBOARD_AUTH_TOKEN=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r"')"
+  [[ -n "$_TOK" ]] && CURL_AUTH=(-H "x-auth-token: $_TOK")
+fi
+HEALTH_JSON="$(curl -s --max-time 3 "${CURL_AUTH[@]}" "$DASH_URL/api/health" || true)"
 if [[ -n "$HEALTH_JSON" ]]; then
   DRY_RUN="$(jsonget 'd.get("dry_run")' <<<"$HEALTH_JSON" || echo '?')"
   TRADING="$(jsonget 'd.get("trading_enabled")' <<<"$HEALTH_JSON" || echo '?')"
@@ -101,7 +107,7 @@ if [[ -n "$HEALTH_JSON" ]]; then
     confirm "Restarting a LIVE engine. Type y to continue" \
       || die "Aborted — nothing changed."
   fi
-  MGR_JSON="$(curl -s --max-time 3 "$DASH_URL/api/manager" || true)"
+  MGR_JSON="$(curl -s --max-time 3 "${CURL_AUTH[@]}" "$DASH_URL/api/manager" || true)"
   STATUS="$(jsonget 'd.get("status")' <<<"$MGR_JSON" || true)"
   if [[ "$STATUS" == "ACTIVE_GRID" ]]; then
     warn "A grid is ACTIVE right now (open magic-scoped positions being managed)."

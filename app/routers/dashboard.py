@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
@@ -28,6 +29,18 @@ def index(request: Request):
 
 @router.websocket("/ws/live")
 async def ws_live(ws: WebSocket):
+    # B1: http middleware does not run for websocket scopes — enforce here.
+    # Browsers cannot set ws headers, so ?token= is accepted (header too).
+    token = settings.dashboard_auth_token
+    if token:
+        supplied = ws.query_params.get("token", "") or ws.headers.get("x-auth-token", "")
+        if not supplied:
+            auth = ws.headers.get("authorization", "")
+            if auth.lower().startswith("bearer "):
+                supplied = auth[7:].strip()
+        if not hmac.compare_digest(str(supplied).encode(), token.encode()):
+            await ws.close(code=1008)  # policy violation: unauthenticated
+            return
     await ws.accept()
     b = ws.app.state.bridge
     try:

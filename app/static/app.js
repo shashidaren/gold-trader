@@ -1,5 +1,17 @@
 const $ = id => document.getElementById(id);
-async function j(url, opts={}){ const r=await fetch(url,{headers:{'Content-Type':'application/json'},...opts}); return r.json(); }
+const TOKEN_KEY='goldTraderToken';
+let tokenPromptDismissed=false;
+async function j(url, opts={}, retry=true){
+  const headers={'Content-Type':'application/json',...(opts.headers||{})};
+  const tok=localStorage.getItem(TOKEN_KEY); if(tok) headers['x-auth-token']=tok;
+  const r=await fetch(url,{...opts,headers});
+  if(r.status===401 && retry && !tokenPromptDismissed){
+    const entered=prompt('Dashboard auth token required (DASHBOARD_AUTH_TOKEN on server):');
+    if(entered){ localStorage.setItem(TOKEN_KEY, entered.trim()); return j(url, opts, false); }
+    tokenPromptDismissed=true;  // don't nag every poll tick this session
+  }
+  return r.json();
+}
 function fmt(n,d=2){ return n==null?'—':Number(n).toFixed(d); }
 
 const GRID_BANNER_CLASS = {

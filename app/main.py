@@ -13,6 +13,7 @@ ACTIVE_GRID -> PAUSED / STOPPED).
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -99,12 +100,34 @@ app.include_router(api.router, prefix="/api")
 app.include_router(control.router, prefix="/control")
 
 
+PUBLIC_PATHS = {"/", "/healthz"}        # page shell + liveness stay public
+PUBLIC_PREFIXES = ("/static/",)          # css/js only (no data)
+
+
+def _supplied_token(headers) -> str:
+    tok = headers.get("x-auth-token", "")
+    if tok:
+        return tok
+    auth = headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
+
+
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    """Optional token auth (required if not on 127.0.0.1)."""
+    """Token auth (allowlist, B1 fix). When DASHBOARD_AUTH_TOKEN is set,
+    everything except the page shell, static assets and /healthz requires
+    the token via `x-auth-token` header or `Authorization: Bearer`.
+    Default-deny covers /api/*, /control/* (pause/stop-all) and any future
+    route. WebSockets bypass http middleware, so /ws/live checks the
+    token separately (?token= query or header) in its endpoint."""
     token = settings.dashboard_auth_token
-    if token and request.url.path.startswith("/api"):
-        if request.headers.get("x-auth-token") != token:
+    if token:
+        path = request.url.path
+        public = path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
+        if not public and not hmac.compare_digest(
+                _supplied_token(request.headers).encode(), token.encode()):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
     return await call_next(request)
 
