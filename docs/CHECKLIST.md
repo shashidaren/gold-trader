@@ -213,9 +213,10 @@ DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-
    `docs/BASELINE.md` §2 — expect `PASS=27 WARN=4 FAIL=0`, **52 tests**. This is
    the "did the last session break something" check; anything worse → stop.
 3. ~~B2 + password login~~ **deployed 20:45 MYT**: `PASS=27 WARN=4 FAIL=0`, 52 tests.
-   Remaining cosmetic: `update.sh` §6 prints `{"error":"unauthorized"}` after the
-   restart because that block curls `/api/health` with no credential (the gate's
-   own §4 does it properly). Two-line fix: reuse `CURL_AUTH` there.
+   ~~`update.sh` posture block printed `{"error":"unauthorized"}`~~ **fixed**:
+   it now sends the token or logs in with `DASHBOARD_PASSWORD` (cookie jar,
+   re-login after the restart), and a rejected credential warns instead of
+   showing `dry_run=None`. Note it takes effect from the run *after* the pull.
 4. Server: put a dashboard credential in `.env` (`DASHBOARD_PASSWORD=...`) and restart the
    dashboard — the gate is currently FAIL because both credentials are empty.
 5. Browser: open the dashboard, sign in on the login page, confirm the header shows
