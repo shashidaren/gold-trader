@@ -139,12 +139,26 @@ Diff the `[PASS]/[WARN]/[FAIL]` lines before vs after the change — the totals
 alone can hide a swap (one fixed, one new). Then pull on the server and gate
 with the real command from §1.
 
-### Outstanding after row #1
+| 2026-12-25 | `cf615d4` | **merged** PR #4 → `main` (merge commit, no code change) | none — docs/refs only | `main` = `759a3d9`+`3bbd6d6`+`86b47d7`; gate numbers must stay `PASS=27 WARN=4 FAIL=0`, 39 tests |
+
+### Outstanding after row #1 — only the bridge restart
 
 `--no-restart` updated the checkout but **not** the running bridge process: the
 source scan passes, yet the live `/close` handler in memory is still the old
-one until `sudo systemctl restart gold-trader-bridge`. Harmless today (the
-bridge is mock and `DRY_RUN=true` blocks every deal upstream), but the fix is
-not actually loaded until that restart + a gate run. Expected gate afterwards:
-`PASS=27 WARN=4 FAIL=0`, 39 tests — only the §0 uptime line and §4e state-file
-age may differ.
+one until `gold-trader-bridge` restarts. Harmless today (the bridge is mock and
+`DRY_RUN=true` blocks every deal upstream), but the fix is not actually loaded
+until that restart + a gate run.
+
+**Now that `main` carries the fix, the plain update does both** — it switches the
+checkout to `main`, ff-merges, and restarts bridge + dashboard:
+
+```bash
+cd /opt/gold-trader/app && ./deploy/update.sh     # no branch arg: main
+cd deploy && bash server-check.sh --run-tests --telegram-test --probe-order-gate
+```
+
+Expected after that: **`PASS=27 WARN=4 FAIL=0`, 39 passed**, §6 B2 `PASS`,
+§0 now `HEAD=cf615d4 branch=main dirty_files=0`. Only the §0 uptime line and
+§4e state-file age may differ from the 19:40 run. (Before the merge, a bare
+`update.sh` would have walked the server *back* to `71dd7ad` — B2 WARN and 30
+tests again; that trap is now gone.)
