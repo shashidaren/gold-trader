@@ -34,7 +34,7 @@ Note: the units' `Environment=DRY_RUN=true` lines override `.env` for these
 two keys — planned on purpose. To go live Monday you must edit BOTH the unit
 (and re-run daemon-reload) and `.env`. That friction is intentional.
 
-## 3. Phone access — via https://trade.linuxconsulting.my (actual front door)
+## 3. Phone access — via https://trader.linuxconsulting.my (actual front door)
 Your domain fronts the dashboard (reverse proxy/tunnel → dashboard :8000).
 The uvicorn bind must match where the proxy runs:
 - proxy/tunnel **on the trader** → bind `127.0.0.1`, proxy targets `http://127.0.0.1:8000` (LAN bind not needed)
@@ -58,13 +58,13 @@ Identify the front door on the trader:
 ```bash
 ss -ltnp | grep -E ':(80|443|8000) '
 ps aux | grep -E 'nginx|caddy|cloudflared|traefik' | grep -v grep
-dig +short trade.linuxconsulting.my
+dig +short trader.linuxconsulting.my
 ```
 Probe it from the checklist (section 4f; 401/403/redirect = auth layer
 present, unauthenticated 200 = FAIL):
 ```bash
-DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh
-# or add DASH_PUBLIC_URL=https://trade.linuxconsulting.my to /opt/gold-trader/.env
+DASH_PUBLIC_URL=https://trader.linuxconsulting.my ./deploy/server-check.sh
+# or add DASH_PUBLIC_URL=https://trader.linuxconsulting.my to /opt/gold-trader/.env
 ```
 Fallback access (never expose 8000 raw beyond the proxy above):
 ```bash

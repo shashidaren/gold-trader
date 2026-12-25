@@ -98,7 +98,7 @@ Expected: `main`, tip = merge commit / checklist doc.
 
 **B5. Mandatory gate:**
 ```bash
-DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-tests --telegram-test --probe-order-gate
+DASH_PUBLIC_URL=https://trader.linuxconsulting.my ./deploy/server-check.sh --run-tests --telegram-test --probe-order-gate
 ```
 Expected summary: **FAIL=0**. Acceptable WARNs: §2 bind+token, §3 mock bridge,
 §4e macro STALE, §4f hairpin `000` from host, §5 watchdog-wiring, §6 B2.
@@ -122,8 +122,8 @@ push → server pull → B5 gate again.
 
 **C2 (P0-2) Front door:** from server: `ss -ltnp | grep -E ':(80|443|8000) '`,
 `ps aux | grep -E 'nginx|caddy|cloudflared|traefik' | grep -v grep`,
-`getent hosts trade.linuxconsulting.my trader.linuxconsulting.my`.
-From outside LAN: `curl -sI https://trade.linuxconsulting.my/` (and `http://trader…`).
+`getent hosts trader.linuxconsulting.my trader.linuxconsulting.my`.
+From outside LAN: `curl -sI https://trader.linuxconsulting.my/` (and `http://trader…`).
 Decide: proxy location → bind (loopback if on-trader proxy retargeted, LAN if
 external) + HTTPS + proxy-auth and/or app token. Record decision in CHECKLIST.md.
 
