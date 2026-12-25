@@ -27,7 +27,7 @@ from app.routers import api, control, dashboard
 from src.bridge_client import BridgeClient
 from src.engine.config import settings
 from src.engine.manager import GridManager
-from src.engine.state import load_state, save_state
+from src.engine.state import load_state_checked, save_state
 from src.engine.watchdog import Watchdog
 
 logging.basicConfig(level=logging.INFO)
@@ -44,12 +44,24 @@ async def lifespan(app: FastAPI):
         settings.bridge_timeout_s)
     app.state.watchdog = Watchdog(settings)
     app.state.templates = templates
-    app.state.engine_state = load_state(settings.state_path)
+    app.state.engine_state, state_incident = load_state_checked(settings.state_path)
 
     # --- Grid manager: reconcile on startup, then 1s tick loop. ---
     manager = GridManager(settings, app.state.bridge,
                           app.state.engine_state, app.state.watchdog)
     app.state.manager = manager
+    if state_incident is not None:
+        # Fail closed: record the incident (one Telegram alert via the
+        # manager event hook), and persist the LOCKED state at once so a
+        # restart cannot quietly reload the unreadable file.
+        manager._event("state_corrupt",
+                       f"engine_state.json unreadable ({state_incident['error']}); "
+                       f"copy kept at {state_incident['backup']}. Entries locked, "
+                       "breaker on. Protective exits active.")
+        try:
+            save_state(settings.state_path, app.state.engine_state)
+        except Exception:
+            log.exception("could not persist safe-lock state")
     try:
         rep = await asyncio.to_thread(manager.reconcile_on_startup)
         log.info("Startup reconcile: %s", rep)

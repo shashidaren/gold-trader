@@ -64,7 +64,7 @@ class Settings(BaseModel):
     min_net_profit_usd: float = 1.00
     basket_sl_usd: float = 25.00
     daily_loss_cap_usd: float = 25.00
-    est_comm_per_lot_side_usd: float = 3.50
+    est_comm_per_lot_side_usd: float = 0.00  # PU Prime Standard = $0 (confirm MT5 History)
     est_swap_usd_per_lot_day: float = 0.00
     max_tick_age_s: float = 10.0
     atr_period: int = 14
@@ -137,7 +137,7 @@ def load_settings() -> Settings:
         basket_sl_usd=float(_get("BASKET_SL_USD", "25.00")),
         daily_loss_cap_usd=float(_get("DAILY_LOSS_CAP_USD", "25.00")),
         est_comm_per_lot_side_usd=float(
-            _get("EST_COMM_PER_LOT_SIDE_USD", "3.50")),
+            _get("EST_COMM_PER_LOT_SIDE_USD", "0.00")),
         est_swap_usd_per_lot_day=float(
             _get("EST_SWAP_USD_PER_LOT_DAY", "0.00")),
         max_tick_age_s=float(_get("MAX_TICK_AGE_S", "10")),

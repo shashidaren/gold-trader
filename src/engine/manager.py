@@ -554,6 +554,9 @@ class GridManager:
     def _entry_block_reason(self, px: dict) -> str | None:
         """Gate for NEW entries only (rule 2). Protective exits ignore this."""
         st = self.state
+        if st.get("safe_lock"):
+            return ("State lock — engine_state.json unreadable; entries "
+                    "locked until explicit clear")
         if st.get("circuit_breaker"):
             return ("Daily loss cap reached — circuit breaker active "
                     "until next UTC day")
@@ -634,6 +637,12 @@ class GridManager:
         st = self.state
         armed = st.get("armed")
         grid = st.get("grid")
+        if st.get("safe_lock"):
+            # Fail closed. Protective exits are NOT here — _protect runs
+            # independently of this state machine every tick.
+            return STOPPED, ("⛔ STATE LOCK — engine_state.json was unreadable; "
+                             "entries locked. Protective exits active. "
+                             "Clear via /control/clear-safe-lock after checking MT5.")
         if st.get("status") == STOPPED:
             return STOPPED, "⛔ STOPPED — Stop All engaged. Re-arm to resume."
         if not armed or not grid:
@@ -843,6 +852,10 @@ class GridManager:
                  volume: float) -> dict:
         """Arm a grid -> WAITING_FOR_RANGE. The ONLY entry path (no chasing)."""
         st = self.state
+        if st.get("safe_lock"):
+            return {"ok": False,
+                    "reason": "State lock active — engine_state.json was "
+                              "unreadable; clear via /control/clear-safe-lock"}
         if st.get("paused"):
             return {"ok": False, "reason": "Entries paused"}
         if st.get("circuit_breaker"):

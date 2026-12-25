@@ -46,7 +46,7 @@ open items that are explicitly unverified._
 | Browser sign-in | ✅ **VERIFIED** — user reports the header renders `DRY_RUN=true · TRADING_ENABLED=false · XAUUSD.s · magic 37571431` (2026-12-25, ~20:55 MYT). Device/browser not recorded — confirm phone separately. | user report; PR #7 |
 | Tests (server) | **52 passed** at `3ee2422` | server-check §8 + update.sh pre-flight, 20:45 MYT |
 | Telegram | configured; live test **sent OK** (`@Systematic_trade_bot`) ×3 runs | server-check §5 |
-| Front door | `trade.linuxconsulting.my` given by user; screenshot shows `http://trader.linuxconsulting.my` ("Not secure") — **topology unresolved** (§3 P0-2) | user input + screenshot |
+| Front door | `https://trader.linuxconsulting.my/` — **confirmed** from phone on mobile data (padlock, login page). Cloudflare-proxied, tunnel to `192.168.0.152:8000`. Public auth: `/api/health`, `/control/stop-all`, `/ws/live` → 401. `trade.linuxconsulting.my` does **not** resolve (not published). | 2026-12-25 phone + server curl/getent (§3 P0-2) |
 | State file | `/opt/gold-trader/data/engine_state.json` fresh | server-check §4e |
 
 Commit history this session: `514ea9a` (start) → `35e7008` server-check script →
@@ -108,8 +108,11 @@ Set in `.env` (one is enough; both is fine):
 `DASHBOARD_PASSWORD=<short, typeable>` and/or `DASHBOARD_AUTH_TOKEN=<random>`,
 then `sudo systemctl restart gold-trader-dashboard`.
 
-### P0-2 · Front-door topology unknown (bind + http/https)
-Known: domain(s) `trade.linuxconsulting.my` / `trader.linuxconsulting.my`;
+### P0-2 · Front door — ✅ identified: `trader.linuxconsulting.my` (http/https + Access still open)
+**Resolved 2026-12-25:** `trader.linuxconsulting.my` resolves to Cloudflare; a cloudflared tunnel forwards to `192.168.0.152:8000` (tunnel host config not inspected from trader). Phone on mobile data: `https://trader.linuxconsulting.my/` shows the padlock and the login page. Cloudflare Access is **not** in front (no redirect or `CF_Authorization`). `trade.linuxconsulting.my` does not resolve. 
+**Still open:** (a) confirm `http://` redirects to `https://` at Cloudflare ("Always Use HTTPS"); (b) decide whether to add Cloudflare Access as a second gate; (c) read the tunnel ingress on the cloudflared host, to confirm the target is `http://192.168.0.152:8000`; (d) record the §7-era `DASH_PUBLIC_URL` probe result.
+The earlier diagnostics below are kept for reference.
+Known: domain(s) `trader.linuxconsulting.my` / `trader.linuxconsulting.my`;
 screenshot URL is `http://trader...` flagged *Not secure*; trader itself shows
 **no** :80/:443 listener and no nginx/Caddy/cloudflared process; dashboard is
 reached over the LAN bind (journal showed clients `192.168.0.101`/`.114` — which
@@ -119,8 +122,8 @@ devices are phone vs proxy is unconfirmed). §4f probe from the trader returns
 ```bash
 ss -ltnp | grep -E ':(80|443|8000) '
 ps aux | grep -E 'nginx|caddy|cloudflared|traefik' | grep -v grep
-getent hosts trade.linuxconsulting.my; getent hosts trader.linuxconsulting.my
-curl -sI https://trade.linuxconsulting.my/ | head -15   # also try http://trader...
+getent hosts trader.linuxconsulting.my; getent hosts trader.linuxconsulting.my
+curl -sI https://trader.linuxconsulting.my/ | head -15   # also try http://trader...
 ```
 Decide: proxy location (on-trader → loopback bind + retarget upstream works;
 external → LAN bind stays + firewall-to-proxy-IP and/or proxy auth). Resolve
@@ -199,7 +202,7 @@ docstrings. Wire a real calendar source + gate, or consciously accept display-on
 
 ```bash
 # Gate (before + after EVERY change):
-DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-tests --telegram-test --probe-order-gate
+DASH_PUBLIC_URL=https://trader.linuxconsulting.my ./deploy/server-check.sh --run-tests --telegram-test --probe-order-gate
 # Pull code:  ./deploy/update.sh arena/935ca714-gold-trader [--no-restart]
 # Fallback pull (proven): git fetch origin && git merge --ff-only origin/arena/935ca714-gold-trader
 # Tests only: ./venv/bin/python -m pytest tests/ -q     (52 passed)
@@ -252,3 +255,19 @@ Notes:
 - The mock bridge (`MOCK_BRIDGE=1`) returns canned health. Step 7-F exercises the watchdog wiring and Telegram, **not** the real `/health` branch. The real `initialized` / `trade_allowed` split is only proven once `MOCK_BRIDGE=0` with MT5 open (Monday or demo).
 - `tick_stale` is market-hours only. It cannot be verified on a holiday. Verify Monday open.
 - The bridge `/health` change needs a bridge restart to take effect (7-D covers it).
+
+### 7-R · Results (2026-12-25, server `trader`)
+
+| Step | Result |
+|---|---|
+| 7-A | fetch: head `7c36ef8` ✅ |
+| 7-B | `update.sh --no-restart`: 7c36ef8, **79 passed**, services untouched ✅ |
+| 7-C | pre-restart gate: PASS=27 WARN=4→3 FAIL=0; WARN drop = old "no callers" scan now sees wired code on disk ✅ |
+| 7-D | `DASH_URL=http://192.168.0.152:8000 update.sh`: restart bridge + dashboard, both healthy, `DRY_RUN=true`, `TRADING_ENABLED=false`, grid `WAITING_FOR_RANGE` ✅ |
+| 7-E | post-restart gate: PASS=27 WARN=3 FAIL=0, 79 tests, per-check lines match 7-C ✅ |
+| 7-F | bridge stop/start outside market hours: `[mt5_init_failed]` **21:56:16 MYT**, `[RECOVERED]` **21:57:03 MYT**, no repeats ✅ |
+| Public auth | `trader.linuxconsulting.my`: `/api/health` 401, `/control/stop-all` 401, `/ws/live` 401 ✅ |
+| Merge | PR #11 merged into `main` as `fec0e8f` (verified head `7c36ef8`) |
+| Pull to server | `update.sh --no-restart` on `main`: `fec0e8f`, 79 passed, services untouched ✅ |
+
+Not yet verified (Monday, `MOCK_BRIDGE=0` with MT5 open): real `/health` split, active-hours `tick_stale`, live combined -$25 cap, bidirectional `/close` on `XAUUSD.s` magic 37571431. `DASH_PUBLIC_URL` probe in §4f: set in `.env` by the operator; result not yet recorded by this section.
