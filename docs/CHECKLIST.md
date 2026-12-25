@@ -31,8 +31,8 @@ open items that are explicitly unverified._
 
 | Item | State | Evidence |
 |---|---|---|
-| Branch / HEAD (server) | `arena/aed119f2-gold-trader` @ `3bbd6d6` (clean tree) — **will become `main` @ `cf615d4` on the next `./deploy/update.sh`** | server-check §0, gate 2026-12-25 19:40 MYT |
-| `main` contains B2 | ✅ PR #4 merged as `cf615d4` (2026-12-25 20:20 MYT) | `gh pr view 4`, `git log origin/main` |
+| Branch / HEAD (server) | `arena/aed119f2-gold-trader` @ `3bbd6d6` (clean tree) — **becomes `main` (tip at pull time) on the next `./deploy/update.sh`**; compare §0 content, not the hash | server-check §0, gate 2026-12-25 19:40 MYT |
+| `main` contains B2 | ✅ PR #4 merged `cf615d4` (20:20 MYT), docs follow-up PR #5 `9942adb` | `gh pr view 4`, `git log origin/main` |
 | Gate baseline | server `PASS=27 WARN=4 FAIL=0`, **39 tests** (19:40 MYT) | `docs/BASELINE.md` §2 — previous: 26/5/0, 30 tests |
 | B2 at runtime | ⚠️ **source merged, bridge process not restarted yet** — old `/close` still in memory until `./deploy/update.sh` (which now restarts it) | BASELINE §4 "Outstanding" |
 | Safety posture | `DRY_RUN=true`, `TRADING_ENABLED=false`, **mock bridge**, `term_trade_allowed=False` | `.env` + bridge `/health` |
