@@ -152,6 +152,8 @@ with the real command from §1.
 
 | 2026-12-25 | `3ee2422` | **#2** password login + HttpOnly session cookie (`DASHBOARD_PASSWORD`); token kept for scripts; `app.js` prompt loop removed; gate script logs in with the password (PR #7) | totals unchanged (`27/4/0`); pytest 39 → **52** | sandbox: `24/6/0` 52 passed in **both** credential modes · **server 20:45 MYT: `PASS=27 WARN=4 FAIL=0`, 52 passed — matches prediction exactly (✔ per-line)** |
 
+| 2026-12-25 | _(this branch)_ | **#3** `deploy/update.sh` authenticates its posture block (token header, or password login + cookie jar; re-login after the restart); a rejected credential now warns instead of printing `{"error":"unauthorized"}` / `dry_run=None` | none — script only, the gate never runs `update.sh` | verified against a live password-mode dashboard: password branch returns real JSON pre- and post-restart, wrong password hits the new warning branch · **takes effect from the run AFTER the one that pulls it** (the running script is the pre-pull copy) |
+
 ### Outstanding after row #1 — only the bridge restart
 
 `--no-restart` updated the checkout but **not** the running bridge process: the

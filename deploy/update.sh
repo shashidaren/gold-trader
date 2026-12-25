@@ -91,14 +91,42 @@ if [[ -z "$DASH_URL_EXPLICIT" ]]; then
 fi
 
 # --------------------------------------- 1. current engine posture / state
-# If a dashboard token is set, posture checks need it or they 401 -> skipped.
-CURL_AUTH=()
+# Dashboard auth (see app/auth.py): DASHBOARD_AUTH_TOKEN is sent as a header,
+# DASHBOARD_PASSWORD logs in once and the session cookie is reused. Without
+# this the posture block printed {"error":"unauthorized"} and the ACTIVE_GRID
+# / live-posture confirmations below silently lost their input (treating an
+# empty or error body as "nothing to see").
+_DASH_TOKEN=""; _DASH_PW=""
 if [[ -f "$ENV_FILE" ]]; then
-  _TOK="$(grep -E '^DASHBOARD_AUTH_TOKEN=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r"')"
-  [[ -n "$_TOK" ]] && CURL_AUTH=(-H "x-auth-token: $_TOK")
+  _DASH_TOKEN="$(grep -E '^DASHBOARD_AUTH_TOKEN=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r"')"
+  _DASH_PW="$(grep -E '^DASHBOARD_PASSWORD=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r"')"
 fi
-HEALTH_JSON="$(curl -s --max-time 3 "${CURL_AUTH[@]}" "$DASH_URL/api/health" || true)"
-if [[ -n "$HEALTH_JSON" ]]; then
+CURL_AUTH=()
+[[ -n "$_DASH_TOKEN" ]] && CURL_AUTH=(-H "x-auth-token: $_DASH_TOKEN")
+COOKIE_JAR=""
+
+dash_curl() {  # dash_curl <url> -> body on stdout ('' when the call fails)
+  if [[ ${#CURL_AUTH[@]} -gt 0 ]]; then
+    curl -s --max-time 3 "${CURL_AUTH[@]}" "$1" || true
+  elif [[ -n "$_DASH_PW" ]]; then
+    if [[ -z "$COOKIE_JAR" ]]; then
+      COOKIE_JAR="$(mktemp)"
+      trap 'rm -f "$COOKIE_JAR"' EXIT
+      curl -s --max-time 5 -o /dev/null -c "$COOKIE_JAR" \
+        --data-urlencode "password=$_DASH_PW" "$DASH_URL/login" >/dev/null 2>&1 || true
+    fi
+    curl -s --max-time 3 -b "$COOKIE_JAR" "$1" || true
+  else
+    curl -s --max-time 3 "$1" || true
+  fi
+}
+
+dash_forget_session() {  # a dashboard restart invalidates the cookie
+  if [[ -n "$COOKIE_JAR" ]]; then rm -f "$COOKIE_JAR"; COOKIE_JAR=""; fi
+}
+
+HEALTH_JSON="$(dash_curl "$DASH_URL/api/health")"
+if [[ -n "$HEALTH_JSON" && "$HEALTH_JSON" != *'"error"'* ]]; then
   DRY_RUN="$(jsonget 'd.get("dry_run")' <<<"$HEALTH_JSON" || echo '?')"
   TRADING="$(jsonget 'd.get("trading_enabled")' <<<"$HEALTH_JSON" || echo '?')"
   log "Engine reachable: dry_run=$DRY_RUN trading_enabled=$TRADING"
@@ -107,7 +135,7 @@ if [[ -n "$HEALTH_JSON" ]]; then
     confirm "Restarting a LIVE engine. Type y to continue" \
       || die "Aborted — nothing changed."
   fi
-  MGR_JSON="$(curl -s --max-time 3 "${CURL_AUTH[@]}" "$DASH_URL/api/manager" || true)"
+  MGR_JSON="$(dash_curl "$DASH_URL/api/manager")"
   STATUS="$(jsonget 'd.get("status")' <<<"$MGR_JSON" || true)"
   if [[ "$STATUS" == "ACTIVE_GRID" ]]; then
     warn "A grid is ACTIVE right now (open magic-scoped positions being managed)."
@@ -115,6 +143,8 @@ if [[ -n "$HEALTH_JSON" ]]; then
     confirm "Restart while ACTIVE_GRID? Type y to continue" \
       || die "Aborted — nothing changed."
   fi
+elif [[ -n "$HEALTH_JSON" ]]; then
+  warn "Dashboard rejected the credential in $ENV_FILE — posture + ACTIVE_GRID pre-checks SKIPPED (restart is still allowed; the posture is also fixed in .env and both unit files). Check DASHBOARD_PASSWORD / DASHBOARD_AUTH_TOKEN."
 else
   warn "Dashboard not answering at $DASH_URL (stopped, or first install) — continuing."
 fi
@@ -190,8 +220,10 @@ if have_systemd; then
   ok "Bridge health:     $(curl -s --max-time 2 "$BRIDGE_URL/health" | head -c 200)"
   echo
   log "Posture + manager state after restart:"
-  curl -s "$DASH_URL/api/health" | "$PY" -m json.tool | grep -E '"dry_run"|"trading_enabled"|"symbol"|"magic"' || true
-  curl -s "$DASH_URL/api/manager" | "$PY" -m json.tool | head -30 || true
+  dash_forget_session          # sessions live in the dashboard process
+  curl -s --max-time 3 "$DASH_URL/healthz" >/dev/null || true
+  dash_curl "$DASH_URL/api/health" | "$PY" -m json.tool | grep -E '"dry_run"|"trading_enabled"|"symbol"|"magic"' || true
+  dash_curl "$DASH_URL/api/manager" | "$PY" -m json.tool | head -30 || true
   echo
   ok "Update complete. Engine state preserved at $DATA_DIR (reconciled on startup, never auto-closed)."
 fi
