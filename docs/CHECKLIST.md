@@ -227,3 +227,28 @@ DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-
    does not ask again (cookie). Clear the old `goldTraderToken` from localStorage once.
 6. P0-2 diagnostics (§3) from server **and** outside the LAN; decide front door.
 7. Demo-test B2 both directions (BUY and SELL close + `/modify`) once MT5 is open.
+
+## 7. Server verification — branch `arena/1ae81a31-gold-trader` (2026-12-25)
+
+Code on the branch (sandbox-verified, **not yet on the server**):
+- `aff26e5` daily cap on **total** day loss (realized + floating, fee-aware); Basket SL runs before the cap; T1 watchdog wired into the manager loop.
+- `e3fe7dd` bridge `/health`: `initialized` = terminal answered; `trade_allowed` reported separately (no false `mt5_init_failed` on holiday / Algo off). Watchdog health polling runs outside market hours; `tick_stale` stays market-hours gated. Bidirectional `/close` + partial volume covered by HTTP tests.
+
+Sandbox result: `79 passed` (baseline was 52). Server gate baseline is **not** updated until step 7-E.
+
+Rules for this section: one step at a time, paste full output, stop on any FAIL or unexpected alert. Every step below needs your explicit go-ahead before running.
+
+| Step | Command (on `trader`, `/opt/gold-trader/app`) | Expect | Stop if |
+|---|---|---|---|
+| 7-A | `git -C /opt/gold-trader/app fetch origin arena/1ae81a31-gold-trader && git -C /opt/gold-trader/app log --oneline -3 origin/arena/1ae81a31-gold-trader` | head `e3fe7dd` (or later docs commit) | head differs |
+| 7-B | `cd /opt/gold-trader/app && ./deploy/update.sh arena/1ae81a31-gold-trader --no-restart` | code updated, `79 passed`, services **untouched** | any test FAIL (script rolls back) |
+| 7-C | `./deploy/server-check.sh --run-tests --telegram-test --probe-order-gate` **before** restart | still PASS=27 WARN=4 FAIL=0 (old code still running) — confirms no drift before restart | any PASS→WARN/FAIL |
+| 7-D | `./deploy/update.sh arena/1ae81a31-gold-trader` (restarts bridge + dashboard; asks confirmation) | both services `active`, posture unchanged (`DRY_RUN=true TRADING_ENABLED=false`) | service not active, posture changed |
+| 7-E | `./deploy/server-check.sh --run-tests --telegram-test --probe-order-gate` **after** restart | expect `52 → 79` tests, per-check lines compared to BASELINE §2/§3 | any new FAIL, PASS→WARN, or test count drop |
+| 7-F | Watchdog outside hours (needs go-ahead; sends real Telegram): `sudo systemctl stop gold-trader-bridge`, wait ~20 s, `sudo systemctl start gold-trader-bridge` | one `[mt5_init_failed]` (or `mt5_disconnected`) then one `[RECOVERED]`, **even outside market hours**; no repeats within 300 s | repeats, missing RECOVERED, or no alert at all |
+| 7-G | Cap + /close on the live path | **Not testable on the server tonight** (mock bridge, holiday). Covered by sandbox tests; live proof waits for Monday demo/MT5 open | — |
+
+Notes:
+- The mock bridge (`MOCK_BRIDGE=1`) returns canned health. Step 7-F exercises the watchdog wiring and Telegram, **not** the real `/health` branch. The real `initialized` / `trade_allowed` split is only proven once `MOCK_BRIDGE=0` with MT5 open (Monday or demo).
+- `tick_stale` is market-hours only. It cannot be verified on a holiday. Verify Monday open.
+- The bridge `/health` change needs a bridge restart to take effect (7-D covers it).
