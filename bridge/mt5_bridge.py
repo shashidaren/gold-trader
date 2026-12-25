@@ -36,6 +36,8 @@ MOCK = os.getenv("MOCK_BRIDGE", "0") == "1"
 _mock_price = 3637.00
 _mock_positions: list[dict] = []
 _mock_orders: list[dict] = []
+_mock_spread_points = 25
+_mock_tick_age_s = 0.0
 
 try:
     import MetaTrader5 as mt5  # type: ignore
@@ -52,13 +54,14 @@ def _now_iso() -> str:
 
 
 def _mock_tick() -> dict:
+    ts = datetime.fromtimestamp(time.time() - _mock_tick_age_s, timezone.utc)
     return {
         "symbol": SYMBOL,
         "bid": round(_mock_price - 0.10, 2),
         "ask": round(_mock_price + 0.15, 2),
-        "spread_points": 25,
-        "time": _now_iso(),
-        "time_msc": int(time.time() * 1000),
+        "spread_points": _mock_spread_points,
+        "time": ts.isoformat(),
+        "time_msc": int(ts.timestamp() * 1000),
         "mock": True,
     }
 
@@ -221,8 +224,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {"error": str(exc)})
 
     def do_POST(self) -> None:
+        global _mock_price, _mock_spread_points, _mock_tick_age_s
         parsed = urlparse(self.path)
         payload = self._read_json()
+        # --- Mock simulation controls (USE_MOCK only; NOT orders) ---
+        if USE_MOCK and parsed.path.startswith("/mock/"):
+            if parsed.path == "/mock/price":
+                _mock_price = round(float(payload.get("price", _mock_price)), 2)
+                return self._send(200, {"ok": True, "price": _mock_price,
+                                        "mock": True})
+            if parsed.path == "/mock/spread":
+                _mock_spread_points = int(payload.get("spread_points", 25))
+                return self._send(200, {"ok": True,
+                                        "spread_points": _mock_spread_points,
+                                        "mock": True})
+            if parsed.path == "/mock/tick-age":
+                _mock_tick_age_s = float(payload.get("age_s", 0.0))
+                return self._send(200, {"ok": True, "tick_age_s": _mock_tick_age_s,
+                                        "mock": True})
+            if parsed.path == "/mock/reset":
+                _mock_price = 3637.00
+                _mock_spread_points = 25
+                _mock_tick_age_s = 0.0
+                return self._send(200, {"ok": True, "price": _mock_price,
+                                        "spread_points": _mock_spread_points,
+                                        "tick_age_s": _mock_tick_age_s,
+                                        "mock": True})
+            return self._send(404, {"error": "unknown mock control"})
         # Gate: DRY_RUN=false AND term_trade_allowed=True.
         term_allowed = False
         if not USE_MOCK:

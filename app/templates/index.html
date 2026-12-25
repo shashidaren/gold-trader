@@ -10,6 +10,7 @@
 <header>
   <h1>🥇 XAUUSD.s Grid</h1>
   <div id="hdr-meta">Loading…</div>
+  <div id="grid-banner" class="banner">Grid: IDLE</div>
   <div id="macro-banner" class="banner">Macro: —</div>
   <div id="dry-banner" class="banner warn">DRY RUN — simulation only · No live orders</div>
 </header>
@@ -44,13 +45,22 @@
 
   <section class="card">
     <h2>2 · Arm grid (explicit click required)</h2>
-    <p class="hint">Nothing enters before you click. In DRY RUN this only simulates.</p>
+    <p class="hint">Nothing enters before you click. After arming the engine is a state machine:
+      WAITING_FOR_RANGE until price trades inside your range (never a clamped entry, never chasing),
+      then ACTIVE_GRID. Grid mode: no per-leg SL — Basket SL $25 + Daily Loss Cap $25 protect while
+      layers build; SL → BE+fees after TP1, then 1.5×ATR trail.</p>
     <div class="row">
       <button id="btn-buy" class="btn buy">🟢 ARM BUY GRID</button>
       <button id="btn-sell" class="btn sell">🔴 ARM SELL GRID</button>
     </div>
     <div id="arm-result" class="result"></div>
     <div id="armed-box" class="preview"></div>
+  </section>
+
+  <section class="card">
+    <h2>⚙️ Grid Manager (state machine)</h2>
+    <div id="mgr-box" class="preview">—</div>
+    <div id="mgr-events" class="hint" style="white-space:pre-wrap"></div>
   </section>
 
   <section class="card">
@@ -69,13 +79,16 @@
   </section>
 
   <section class="card">
-    <h2>🧪 Dry-run scenarios</h2>
-    <p class="hint">Simulate best / worst case while markets closed.</p>
+    <h2>🧪 Dry-run scenarios (drive the mock bridge live)</h2>
+    <p class="hint">These actually move the mock market — watch the Grid Manager react in real time.
+      Arm a grid first. DRY_RUN only.</p>
     <div class="row wrap">
+      <button class="btn secondary scen" data-scen="enter">Price → into range</button>
       <button class="btn secondary scen" data-scen="best">Best: trend → TP1/TP2/trail</button>
-      <button class="btn secondary scen" data-scen="worst">Worst: $120 spike → SL/caps</button>
+      <button class="btn secondary scen" data-scen="worst">Worst: +$30 spike → Basket SL</button>
       <button class="btn secondary scen" data-scen="spread">Spread spike 150pts</button>
       <button class="btn secondary scen" data-scen="stale">Stale tick 60s</button>
+      <button class="btn danger scen" data-scen="reset">Reset mock + Stop All</button>
     </div>
     <div id="scen-result" class="preview"></div>
   </section>
