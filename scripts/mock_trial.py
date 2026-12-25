@@ -53,7 +53,7 @@ from src.alerts import telegram_notifier  # noqa: E402
 from src.engine import manager as M  # noqa: E402
 from src.engine import watchdog as W  # noqa: E402
 from src.engine.config import Settings  # noqa: E402
-from src.engine.state import default_state, load_state  # noqa: E402
+from src.engine.state import default_state, load_state, load_state_checked  # noqa: E402
 from src.engine.watchdog import HOLIDAYS_MYT, Watchdog, is_market_open  # noqa: E402
 from tests.mocks.mock_bridge import MockBridge  # noqa: E402
 
@@ -82,7 +82,8 @@ def unproven(sid: str, name: str, why: str) -> None:
 
 
 # ---------------------------------------------------------- test helpers
-WATCH_KINDS = ("mt5_init_failed", "mt5_disconnected", "tick_stale", "RECOVERED")
+WATCH_KINDS = ("mt5_init_failed", "mt5_disconnected", "tick_stale", "RECOVERED",
+               "state_corrupt")
 
 
 class Sink:
@@ -186,15 +187,22 @@ def s1_state(base: Path) -> None:
     bad = d / "corrupt.json"
     d.mkdir(parents=True, exist_ok=True)
     bad.write_text("{not json")
+    st2, incident = load_state_checked(str(bad))
     with Sink() as sink:
-        st2 = load_state(str(bad))
-        silent = not sink.texts
-    check("S1.2", "corrupt state file -> alerted or refused, not silently reset",
-          "alert_or_refuse", "silent_reset" if silent and st2["status"] == "IDLE"
-          else "alert_or_refuse")
-    m, st3, _ = make(d / "c", MockBridge(), state=st2)
-    check("S1.2b", "tick after corrupt file does not crash", True,
-          isinstance(m.tick(), dict))
+        # Same startup path as app/main.py: alert once via the manager hook.
+        m, st3, _ = make(d / "c", MockBridge(), watch=True, state=st2)
+        if incident is not None:
+            m._event("state_corrupt", f"engine_state.json unreadable ({incident['error']})")
+        check("S1.2", "corrupt state -> fail closed (breaker on + safe_lock set)",
+              True, bool(st2.get("safe_lock")) and st2["circuit_breaker"] is True)
+        check("S1.2a", "corrupt state -> exactly one state_corrupt alert",
+              ["state_corrupt"], sink.kinds(only=("state_corrupt",)))
+        check("S1.2b", "corrupt state -> unreadable file kept as a copy",
+              True, bool(incident) and Path(incident["backup"]).exists())
+        check("S1.2c", "corrupt state -> arming refused", False,
+              m.arm_grid("SELL", 3661.0, 3667.0, 0.01)["ok"])
+        check("S1.2d", "corrupt state -> tick does not crash", True,
+              isinstance(m.tick(), dict))
 
     st4 = default_state()
     st4.update({"daily_date": "2000-01-01", "daily_pnl_usd": -20.0,
@@ -388,7 +396,16 @@ def s5_scope(base: Path) -> None:
 
 def s6_auth(base: Path) -> None:
     from app.main import app
+    from src.engine.config import settings as live_settings
+    # Startup wiring check: corrupt the PINNED temp state path, then start the
+    # real app. Lifespan must lock the state and persist it (S1.2 end-to-end).
+    Path(live_settings.state_path).write_text("{corrupt at startup")
     with TestClient(app) as c:
+        check("S6.0", "app startup on corrupt state -> safe_lock set in memory",
+              True, bool(app.state.engine_state.get("safe_lock")))
+        on_disk, inc = load_state_checked(live_settings.state_path)
+        check("S6.0b", "app startup persists the lock (restart cannot reload corrupt)",
+              True, inc is None and bool(on_disk.get("safe_lock")))
         check("S6.1", "GET /api/health unauthenticated -> 401", 401,
               c.get("/api/health").status_code)
         check("S6.2", "POST /control/pause-entries unauthenticated -> 401", 401,

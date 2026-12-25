@@ -54,3 +54,34 @@ def stop_all(req: StopAllRequest, request: Request):
                 "message": "TRADING_ENABLED=false persisted; status STOPPED; magic-scoped positions closed (explicit confirm)."}
     return {"ok": True, "stopped": True, "closed": [],
             "message": "TRADING_ENABLED=false persisted; status STOPPED. Re-send with confirm=true to close magic-scoped positions. Manual phone-MT5 trades untouched."}
+
+
+class ClearSafeLockRequest(BaseModel):
+    confirm: bool = False
+
+
+@router.post("/clear-safe-lock")
+def clear_safe_lock(req: ClearSafeLockRequest, request: Request):
+    """Explicit operator clear of the unreadable-state lock (fail-closed).
+
+    Only removes safe_lock. The circuit breaker is NOT cleared here: it still
+    follows the daily-cap rule (cleared at the next UTC day). Requires
+    confirm=true; the caller has to have checked MT5 History first, because
+    the day's P&L was unknown when the lock was set."""
+    state = request.app.state.engine_state
+    if not state.get("safe_lock"):
+        return {"ok": True, "cleared": False, "message": "no safe lock set"}
+    if not req.confirm:
+        return {"ok": False, "cleared": False,
+                "message": "Re-send with confirm=true after checking MT5 History "
+                           "for today's realized P&L."}
+    state["safe_lock"] = None
+    mgr = getattr(request.app.state, "manager", None)
+    if mgr is not None:
+        mgr._event("safe_lock_cleared",
+                   "State lock cleared by operator. Breaker "
+                   f"{'still on until next UTC day' if state.get('circuit_breaker') else 'off'}.")
+    save_state(settings.state_path, state)
+    return {"ok": True, "cleared": True,
+            "circuit_breaker": bool(state.get("circuit_breaker")),
+            "message": "Lock cleared. Entries follow the normal gates again."}
