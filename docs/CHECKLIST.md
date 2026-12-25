@@ -1,9 +1,10 @@
 # Gold Trader — Master Checklist & Session Handoff
 
 _Updated: 2026-12-25 (evening MYT). Read this first in any new session, together
-with `docs/verification-2026-12-25.md`. **Do not trust any status below without
-re-running the gate** — this file records evidence *as observed*, plus open items
-that are explicitly unverified._
+with `docs/verification-2026-12-25.md` and **`docs/BASELINE.md`** (the fixed
+gate baseline + comparison rules + change log). **Do not trust any status below
+without re-running the gate** — this file records evidence *as observed*, plus
+open items that are explicitly unverified._
 
 ## 0. How we work from now on (standing rules)
 
@@ -13,6 +14,9 @@ that are explicitly unverified._
 2. **Mandatory gate before AND after every change:**
    `./deploy/server-check.sh --run-tests --telegram-test --probe-order-gate`
    Proceed only with **0 FAILs**. Document any [WARN] consciously accepted.
+   Compare against `docs/BASELINE.md` §2/§3: **stop** on any PASS→WARN,
+   PASS/WARN→FAIL, or a pytest count that drops. Totals alone are not enough —
+   diff the per-check lines.
 3. **Never paste secrets in chat** — `.env` values, tokens, chat IDs. The
    checklist only ever prints `SET`/`empty`. If a value must be viewed, view it
    on the server terminal only.
@@ -27,7 +31,9 @@ that are explicitly unverified._
 
 | Item | State | Evidence |
 |---|---|---|
-| Branch / HEAD (server) | `arena/935ca714-gold-trader` @ `9548952` | `git log` on server after manual ff-merge |
+| Branch / HEAD (server) | `main` @ `71dd7ad` (clean tree) | server-check §0, gate run 2026-12-25 19:34 MYT |
+| Work branch (sandbox) | `arena/aed119f2-gold-trader` — `759a3d9` B2 fix, **not yet pulled on the server** | `git log` this checkout |
+| Gate baseline | server `PASS=26 WARN=5 FAIL=0`, 30 tests (19:34 MYT) | `docs/BASELINE.md` §2 |
 | Safety posture | `DRY_RUN=true`, `TRADING_ENABLED=false`, **mock bridge**, `term_trade_allowed=False` | `.env` + bridge `/health` |
 | Account (mock) | PUPrime-Live 4 - Hedge, balance/margin `283.35`, lev 500 | bridge health |
 | Services | bridge + dashboard `active (enabled)` | server-check §2 |
@@ -36,7 +42,8 @@ that are explicitly unverified._
 | Auth token | **SET** in `/opt/gold-trader/.env` (value known only on server) | grep count = 1, server-check §1 |
 | B1 code deployed | ✅ dashboard restarted on B1 code; server curl `/api/health` (no header) → `{"error":"unauthorized"}` | step-3 curls after restart |
 | Frontend token acceptance | ❓ **UNVERIFIED — header shows `undefined`** (see §3 P0-1) | user screenshot/text |
-| Tests (server) | **30 passed** at `9548952` *with* token in `.env` | manual pytest run |
+| Tests (server) | **30 passed** at `71dd7ad` *with* token in `.env` | server-check §8 |
+| Tests after pull | expect **39 passed** (30 + 9 B2 regressions) | sandbox run at `759a3d9` |
 | Telegram | configured; live test **sent OK** (`@Systematic_trade_bot`) ×3 runs | server-check §5 |
 | Front door | `trade.linuxconsulting.my` given by user; screenshot shows `http://trader.linuxconsulting.my` ("Not secure") — **topology unresolved** (§3 P0-2) | user input + screenshot |
 | State file | `/opt/gold-trader/data/engine_state.json` fresh | server-check §4e |
@@ -113,12 +120,25 @@ external → LAN bind stays + firewall-to-proxy-IP and/or proxy auth). Resolve
 http-vs-https hostnames; a public `http://` control panel must not survive to
 Monday — even with the app token, prefer HTTPS at the proxy.
 
-### P0-3 · B2 — bridge `/close` hard-codes SELL (Monday blocker)
-`bridge/mt5_bridge.py` real-MT5 `/close` always sends `ORDER_TYPE_SELL` @ price
-`0.0` (server-check §6 WARNs this). Closing a live SELL needs a BUY deal at ask.
-Fix: bridge must look up the position type and send the opposite deal at the
-tick price. **Demo/paper-test BUY and SELL closes (and `/modify`) before live.**
-Manager `/close` payload is only `{ticket, volume}` — bridge must infer direction.
+### P0-3 · B2 — bridge `/close` hard-codes SELL (Monday blocker) — **✅ FIXED in code, pending demo test**
+`bridge/mt5_bridge.py` real-MT5 `/close` used to send `ORDER_TYPE_SELL` @ price
+`0.0` (server-check §6 WARNed this). Closing a live SELL needs a BUY deal at ask.
+**Fix on branch `arena/aed119f2-gold-trader` (`759a3d9`):**
+- `/close` looks the ticket up in MT5 (`positions_get`), reads the position type
+  and sends the **opposite** deal at the executable price — long → SELL at bid,
+  short → BUY at ask — with `symbol`/`deviation`/`magic` filled in.
+- It **refuses instead of guessing**: unknown ticket → `404`, unknown type /
+  no tick price / zero volume → `409`, `order_send` returning `None` → `502`.
+  In every one of those cases **no deal is sent**.
+- Volume is clamped to the position volume, so a close can never reverse a
+  position; partial closes (TP1/TP2) still work because volume < position volume.
+- The `DRY_RUN`/`term_trade_allowed` gate still sits in front of it (tested).
+- 9 regression tests (`tests/test_bridge_close.py`, unit + real HTTP handler);
+  all 9 fail on the old code and pass on the new one. Suite 30 → 39.
+**Still open:** demo/paper-test BUY **and** SELL closes (and `/modify`) against
+real MT5 before live. Note `/modify` sends `tp: 0.0` when the payload has no
+`tp` — correct for grid mode (no per-leg TP), but it would **clear** any TP if
+one is ever set; check that when demo-testing `modify`.
 
 ### P1 · Risk-semantics decision — Daily Loss Cap is realized-only
 `_check_daily_cap` judges realized P&L only. Demonstrated: day at −$20.00 + one
@@ -154,7 +174,8 @@ docstrings. Wire a real calendar source + gate, or consciously accept display-on
 
 - [ ] P0-1 frontend token acceptance proven (header shows real values on phone)
 - [ ] P0-2 front door decided + HTTPS + auth (proxy and/or app token) proven externally
-- [ ] P0-3 bridge `/close` (+`/modify`) fixed and demo-tested both directions
+- [x] P0-3 bridge `/close` fixed in code (`759a3d9`, 9 tests) — pending server pull
+- [ ] P0-3 demo-test BUY and SELL closes (+`/modify`) against real MT5
 - [ ] P1 daily-cap semantics decided (realized-only vs floating-inclusive)
 - [ ] MT5 open, `term_trade_allowed=True`, spec re-verified (§3b PASS expected)
 - [ ] Real commission/swap from MT5 History → `EST_*` in `.env`
@@ -181,10 +202,19 @@ DASH_PUBLIC_URL=https://trade.linuxconsulting.my ./deploy/server-check.sh --run-
 
 ## 6. Next session — first steps (stop and report after each)
 
-1. Read this file + `docs/verification-2026-12-25.md`; confirm branch/HEAD.
-2. Server: P0-1 curl-with-header diagnostic; report which branch of the decision tree.
-3. Browser: clear `goldTraderToken`, reload, re-enter token; confirm header shows
+1. Read this file + `docs/verification-2026-12-25.md` + `docs/BASELINE.md`;
+   confirm branch/HEAD on the server (was `main` @ `71dd7ad` at the last gate).
+2. Server: gate as-is **before** pulling anything, and diff it against
+   `docs/BASELINE.md` §2 — this is the "did the last session break something"
+   check. Expect unchanged `PASS=26 WARN=5 FAIL=0`, 30 tests.
+3. Pull this branch (`./deploy/update.sh arena/aed119f2-gold-trader
+   --no-restart` for B2 — the bridge only changes on restart of
+   `gold-trader-bridge`, and `DRY_RUN=true` still blocks every deal), then gate
+   again. Expected: `PASS=27 WARN=4 FAIL=0`, **39 tests**, and §6 line becomes
+   `[PASS] B2 pattern not found in bridge /close`. Anything worse → revert the
+   pull (`git reset --hard 71dd7ad`) before doing anything else.
+4. Server: P0-1 curl-with-header diagnostic; report which branch of the decision tree.
+5. Browser: clear `goldTraderToken`, reload, re-enter token; confirm header shows
    `DRY_RUN=true · TRADING_ENABLED=false · XAUUSD.s · magic 37571431`.
-4. Server: full gate run (§5 first line), paste summary — expect 0 FAILs to proceed.
-5. P0-2 diagnostics (§3) from server **and** outside the LAN; decide front door.
-6. Only then: B2 fix as the next code change (gate → change → 30+ tests → push → gate).
+6. P0-2 diagnostics (§3) from server **and** outside the LAN; decide front door.
+7. Demo-test B2 both directions (BUY and SELL close + `/modify`) once MT5 is open.

@@ -99,11 +99,35 @@ server pull.
 
 ## 4. Change log against this baseline
 
-| When | Commit | Change | Expected gate delta | Observed (server) |
+| When | Commit | Change | Expected gate delta | Observed |
 |---|---|---|---|---|
-| 2026-12-25 | this branch | _baseline recorded_ | none | PASS=26 WARN=5 FAIL=0, 30 tests |
-| 2026-12-25 | this branch | **#1** B2: bridge `/close` sends the opposite deal at the live tick price (was hard-coded SELL @ 0.0) + 9 regression tests | §6 B2 WARN→**PASS**; pytest 30 → **39**; nothing else moves | _pending your rerun_ |
+| 2026-12-25 | `71dd7ad` | _baseline recorded_ | none | sandbox `PASS=23 WARN=7 FAIL=0`, **30 tests** · server `PASS=26 WARN=5 FAIL=0`, 30 tests |
+| 2026-12-25 | `759a3d9` | **#1** B2: bridge `/close` sends the opposite deal at the live tick price (was hard-coded SELL @ 0.0) + 9 regression tests | §6 B2 `WARN→PASS`; pytest 30 → **39**; nothing else moves | sandbox `PASS=24 WARN=6 FAIL=0`, **39 passed** — §6 B2 is the only changed line (✔ verified by diffing the per-check lines) · **server: pending your rerun, expect `PASS=27 WARN=4 FAIL=0`, 39 tests** |
+
+Note: while the change is still uncommitted, the gate adds a transient
+`[WARN] working tree dirty` (`dirty_files>0`). Commit first, then gate — that
+WARN is not a regression, and `update.sh` refuses a dirty tree anyway.
 
 Rules for editing this table: one row per change, one change per gate run. If a
 row's expected delta and the observed run disagree, **stop** and revert that
 branch before starting anything else.
+
+## 5. Verifying a change in the sandbox before it reaches the server
+
+Cheap and repeatable (no server risk). Loopback bridge + uvicorn, a throwaway
+env file with **dummy** values, same script:
+
+```bash
+mkdir -p /tmp/gt-data
+MOCK_BRIDGE=1 DRY_RUN=true .venv/bin/python bridge/mt5_bridge.py &        # :5001
+DRY_RUN=true TRADING_ENABLED=false DASHBOARD_AUTH_TOKEN=dummy \
+  DATA_DIR=/tmp/gt-data STATE_PATH=/tmp/gt-data/engine_state.json \
+  MACRO_CACHE_PATH=/tmp/gt-data/cal.json \
+  .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 &   # :8000
+ENV_FILE=/tmp/sandbox-check.env bash deploy/server-check.sh --run-tests --probe-order-gate
+```
+
+Diff the `[PASS]/[WARN]/[FAIL]` lines before vs after the change — the totals
+alone can hide a swap (one fixed, one new). Then pull on the server and gate
+with the real command from §1.
+
