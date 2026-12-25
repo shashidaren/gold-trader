@@ -188,7 +188,7 @@ if command -v ss >/dev/null 2>&1; then
   elif [[ "$BIND" == *"127.0.0.1:8000" || "$BIND" == *"[::1]:8000"* ]]; then
     ok "dashboard bind $BIND (loopback only — pair with SSH tunnel)"
   elif [[ -n "$AUTH_TOKEN" ]]; then
-    warn "dashboard bind $BIND is NON-loopback but DASHBOARD_AUTH_TOKEN is set — remember /control + /ws are NOT token-guarded (see B1 in docs/verification-2026-12-25.md)"
+    warn "dashboard bind $BIND is NON-loopback but DASHBOARD_AUTH_TOKEN is set — B1 middleware guards /api + /control + /ws (verify in section 6); keep the token strong and secret"
   else
     bad "dashboard bind $BIND is NON-loopback and DASHBOARD_AUTH_TOKEN is EMPTY — do not expose 8000 like this"
   fi
