@@ -158,7 +158,9 @@ cd deploy && bash server-check.sh --run-tests --telegram-test --probe-order-gate
 ```
 
 Expected after that: **`PASS=27 WARN=4 FAIL=0`, 39 passed**, §6 B2 `PASS`,
-§0 now `HEAD=cf615d4 branch=main dirty_files=0`. Only the §0 uptime line and
-§4e state-file age may differ from the 19:40 run. (Before the merge, a bare
+§0 `branch=main dirty_files=0` with `HEAD` = the tip of `main` at pull time
+(every docs merge moves it — compare the *content* of §0 lines, not the hash,
+and never treat a new hash as a regression). Only the §0 uptime line and §4e
+state-file age may differ from the 19:40 run. (Before the merge, a bare
 `update.sh` would have walked the server *back* to `71dd7ad` — B2 WARN and 30
 tests again; that trap is now gone.)
