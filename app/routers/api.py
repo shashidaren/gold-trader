@@ -264,7 +264,8 @@ class MockControlRequest(BaseModel):
 
 
 @router.post("/mock/{action}")
-def mock_control(action: str, req: MockControlRequest, request: Request):
+def mock_control(action: str, request: Request,
+                 req: MockControlRequest | None = None):
     """DRY_RUN-only convenience: forward scenario controls to the mock bridge.
 
     Browser-facing code calls this relative URL; the dashboard proxies to
@@ -277,6 +278,7 @@ def mock_control(action: str, req: MockControlRequest, request: Request):
     b = _bridge(request)
     if b is None:
         return {"ok": False, "reason": "no bridge configured"}
-    payload = {k: v for k, v in req.model_dump().items() if v is not None}
+    payload = ({k: v for k, v in req.model_dump().items() if v is not None}
+               if req else {})
     res = b._post(f"/mock/{action}", payload)
     return res or {"ok": False, "reason": "bridge unreachable or not mock mode"}

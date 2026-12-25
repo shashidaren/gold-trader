@@ -18,7 +18,7 @@ chmod 600 /opt/gold-trader/.env
 cd /opt/gold-trader/app
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
-./venv/bin/python -m pytest tests/ -q    # expect 11 passed
+./venv/bin/python -m pytest tests/ -q    # expect 26 passed
 ```
 
 ## 2. Install the services
@@ -55,6 +55,18 @@ set `DASHBOARD_AUTH_TOKEN` in `.env`.
 
 ## 5. Day-to-day
 ```bash
+# Update + test + restart in one step (recommended):
+cd /opt/gold-trader/app && ./deploy/update.sh
+#   ./deploy/update.sh arena/<branch>   # test a branch before merging to main
+#   ./deploy/update.sh --no-restart     # pull + run tests only
+#   ./deploy/update.sh --force          # skip confirmation prompts
+# The script: refuses dirty trees, asks before restarting a LIVE engine or
+# an ACTIVE_GRID (restart is safe — state persists, reconcile adopts live
+# magic-scoped positions, never auto-closes), runs the test suite and rolls
+# back on failure, restarts bridge then dashboard, prints health + posture.
+# It NEVER touches /opt/gold-trader/.env or the DRY_RUN/TRADING_ENABLED
+# overrides in the units.
+
 sudo systemctl restart gold-trader-dashboard gold-trader-bridge
 journalctl -u gold-trader-dashboard -u gold-trader-bridge -f
 cd /opt/gold-trader/app && git pull origin main && sudo systemctl restart gold-trader-bridge gold-trader-dashboard
