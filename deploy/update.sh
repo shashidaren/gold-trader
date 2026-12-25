@@ -27,6 +27,7 @@ set -euo pipefail
 REPO_DIR="${REPO_DIR:-/opt/gold-trader/app}"
 DATA_DIR="${DATA_DIR:-/opt/gold-trader/data}"
 ENV_FILE="${ENV_FILE:-/opt/gold-trader/.env}"
+DASH_URL_EXPLICIT="${DASH_URL:-}"
 DASH_URL="${DASH_URL:-http://127.0.0.1:8000}"
 BRIDGE_URL="${BRIDGE_URL:-http://127.0.0.1:5001}"
 BRIDGE_SVC="gold-trader-bridge.service"
@@ -74,8 +75,29 @@ else
 fi
 command -v curl >/dev/null || die "curl not found"
 
+# Dashboard may be bound to a LAN IP only (not loopback): autodetect so the
+# posture / ACTIVE_GRID safety checks below actually run instead of skipping.
+if [[ -z "$DASH_URL_EXPLICIT" ]]; then
+  if ! curl -s --max-time 3 -o /dev/null "$DASH_URL/healthz" 2>/dev/null; then
+    DP="$(printf '%s' "$DASH_URL" | sed -E 's|.*:([0-9]+)(/.*)?$|\1|' || true)"
+    if command -v ss >/dev/null 2>&1; then
+      BIND_IP="$(ss -ltn 2>/dev/null | awk -v pp=":$DP" '$4 ~ pp"$" {print $4}' | head -1 | sed -E 's/:([0-9]+)$//' | tr -d '[]' || true)"
+      if [[ -n "$BIND_IP" && "$BIND_IP" != "127.0.0.1" && "$BIND_IP" != "0.0.0.0" && "$BIND_IP" != "*" && "$BIND_IP" != "::" ]]; then
+        DASH_URL="http://$BIND_IP:$DP"
+        echo "NOTE: dashboard not on loopback — autodetected bind, using $DASH_URL (run deploy/server-check.sh section 2)"
+      fi
+    fi
+  fi
+fi
+
 # --------------------------------------- 1. current engine posture / state
-HEALTH_JSON="$(curl -s --max-time 3 "$DASH_URL/api/health" || true)"
+# If a dashboard token is set, posture checks need it or they 401 -> skipped.
+CURL_AUTH=()
+if [[ -f "$ENV_FILE" ]]; then
+  _TOK="$(grep -E '^DASHBOARD_AUTH_TOKEN=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r"')"
+  [[ -n "$_TOK" ]] && CURL_AUTH=(-H "x-auth-token: $_TOK")
+fi
+HEALTH_JSON="$(curl -s --max-time 3 "${CURL_AUTH[@]}" "$DASH_URL/api/health" || true)"
 if [[ -n "$HEALTH_JSON" ]]; then
   DRY_RUN="$(jsonget 'd.get("dry_run")' <<<"$HEALTH_JSON" || echo '?')"
   TRADING="$(jsonget 'd.get("trading_enabled")' <<<"$HEALTH_JSON" || echo '?')"
@@ -85,7 +107,7 @@ if [[ -n "$HEALTH_JSON" ]]; then
     confirm "Restarting a LIVE engine. Type y to continue" \
       || die "Aborted — nothing changed."
   fi
-  MGR_JSON="$(curl -s --max-time 3 "$DASH_URL/api/manager" || true)"
+  MGR_JSON="$(curl -s --max-time 3 "${CURL_AUTH[@]}" "$DASH_URL/api/manager" || true)"
   STATUS="$(jsonget 'd.get("status")' <<<"$MGR_JSON" || true)"
   if [[ "$STATUS" == "ACTIVE_GRID" ]]; then
     warn "A grid is ACTIVE right now (open magic-scoped positions being managed)."
