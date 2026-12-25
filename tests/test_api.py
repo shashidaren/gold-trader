@@ -28,6 +28,9 @@ def test_api_arm_waiting_for_range_with_mock_bridge(tmp_path):
     live_settings.macro_cache_path = str(tmp_path / "cal.json")
     live_settings.dry_run = True
     live_settings.trading_enabled = False
+    # Park the lifespan's background tick loop: this test drives mgr.tick()
+    # manually, and a 1s loop tick landing mid-assertion is a race (flake).
+    live_settings.manager_tick_interval_s = 3600.0
 
     with TestClient(main_app.app) as client:
         from tests.mocks.mock_bridge import MockBridge
