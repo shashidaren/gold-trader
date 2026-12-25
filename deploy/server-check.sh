@@ -9,6 +9,10 @@
 # Usage:
 #   ./deploy/server-check.sh                     # full read-only checklist
 #   ./deploy/server-check.sh --run-tests         # + pytest suite (30 tests, ~1s)
+# Auth: reads DASHBOARD_PASSWORD and/or DASHBOARD_AUTH_TOKEN from the env
+# file and never prints them — password mode logs in once (cookie jar),
+# token mode sends x-auth-token. Either one is enough.
+#
 #   ./deploy/server-check.sh --telegram-test     # + validate bot token (getMe)
 #                                                #   and send ONE test message
 #   ./deploy/server-check.sh --probe-order-gate  # + POST /order probe, only
@@ -213,7 +217,7 @@ if command -v ss >/dev/null 2>&1; then
   elif [[ "$CRED_SOURCE" != "none" ]]; then
     warn "dashboard bind $BIND is NON-loopback but auth is configured ($CRED_SOURCE) — middleware guards /api + /control + /ws (verify in section 6); keep the credential strong and secret"
   else
-    bad "dashboard bind $BIND is NON-loopback and DASHBOARD_AUTH_TOKEN is EMPTY — do not expose 8000 like this"
+    bad "dashboard bind $BIND is NON-loopback and NO dashboard credential is set (DASHBOARD_PASSWORD / DASHBOARD_AUTH_TOKEN) — do not expose 8000 like this"
   fi
 fi
 
@@ -255,11 +259,11 @@ http_get "${auth_args[@]}" "$DASH_URL/api/health"; HD="$BODY"
 if [[ "$HTTP_CODE" == "200" ]]; then
   ok "/api/health 200: dry_run=$(json_get "d.get('dry_run')" "$HD") trading_enabled=$(json_get "d.get('trading_enabled')" "$HD") symbol=$(json_get "d.get('symbol')" "$HD") magic=$(json_get "d.get('magic')" "$HD")"
 elif [[ "$HTTP_CODE" == "401" ]]; then
-  if [[ "$CRED_SOURCE" == "password" ]]; then
-    bad "/api/health 401 — DASHBOARD_PASSWORD login rejected (wrong password in env file, or dashboard not restarted)"
-  else
-    bad "/api/health 401 — DASHBOARD_AUTH_TOKEN in env file does not match server (or header missing)"
-  fi
+  case "$CRED_SOURCE" in
+    password) bad "/api/health 401 — DASHBOARD_PASSWORD login rejected (wrong password in env file, or dashboard not restarted)" ;;
+    token)    bad "/api/health 401 — DASHBOARD_AUTH_TOKEN in env file does not match server (or header missing)" ;;
+    *)        bad "/api/health 401 — dashboard REQUIRES auth but the env file has NO credential (set DASHBOARD_PASSWORD or DASHBOARD_AUTH_TOKEN)" ;;
+  esac
 else
   warn "/api/health HTTP $HTTP_CODE"
 fi
@@ -343,10 +347,10 @@ else
   case "$HTTP_CODE" in
     401) ok "public /api/health requires auth (401 without token)" ;;
     301|302|307|403) ok "public /api/health HTTP $HTTP_CODE — proxy auth layer present" ;;
-    200) if [[ -n "$AUTH_TOKEN" ]]; then
-           bad "public /api/health returned 200 WITHOUT token although DASHBOARD_AUTH_TOKEN is set (proxy stripping/path mismatch?)"
+    200) if [[ "$CRED_SOURCE" != "none" ]]; then
+           bad "public /api/health returned 200 WITHOUT a credential although one is set ($CRED_SOURCE) (proxy stripping/path mismatch?)"
          else
-           bad "public /api/health is UNAUTHENTICATED (200, no token set) — state exposed and /api/arm callable by anyone who finds the URL"
+           bad "public /api/health is UNAUTHENTICATED (200, no credential set) — state exposed and /api/arm callable by anyone who finds the URL"
          fi ;;
     000) warn "public /api/health unreachable from this host (HTTP 000) — retest from outside the LAN" ;;
     *) warn "public /api/health HTTP $HTTP_CODE" ;;
