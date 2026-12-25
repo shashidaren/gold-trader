@@ -326,3 +326,64 @@ def test_reconcile_reports_drift_when_positions_vanished(tmp_path):
     assert rep["reconciled"] is False and rep["drift"]
     assert st["armed"] is None and st["status"] == IDLE  # disarmed, reported
     assert b.closes_made == []
+
+
+# ------------------------------------- Daily cap on TOTAL day loss (realized
+# + floating, fee-aware). Protective closes are never gated.
+def test_cap_realized_only_no_breach_when_floating_small(tmp_path):
+    # realized -20 alone is inside -25; tiny floating keeps the total inside
+    m, b, st = make_mgr(tmp_path)
+    arm_sell(m)
+    b.set_price(3661.0)
+    m.tick()                                   # L1 fills
+    st["daily_pnl_usd"] = -20.0
+    b.set_price(3661.5)                        # ~-0.5 floating
+    m.tick()
+    assert st["circuit_breaker"] is False
+    assert st["paper_positions"] != []         # nothing closed
+    assert st["manager"]["daily_total_pnl_usd"] > -25.0
+
+
+def test_cap_combined_floating_breach_closes_and_stops(tmp_path):
+    # realized -10 alone is inside the cap; floating ~-16 takes the TOTAL
+    # past -25 while the Basket SL ($25) has not fired -> cap closes it.
+    m, b, st = make_mgr(tmp_path)
+    arm_sell(m)
+    b.set_price(3661.0)
+    m.tick()
+    st["daily_pnl_usd"] = -10.0
+    assert st["daily_pnl_usd"] > -25.0         # realized-only would NOT breach
+    b.set_price(3677.0)                        # adverse ~16 on 0.01 lot
+    m.tick()
+    assert st["paper_positions"] == []
+    assert st["circuit_breaker"] is True and st["status"] == STOPPED
+    types = [e["type"] for e in st["events"]]
+    assert "basket_sl" not in types            # basket SL did not fire
+    assert "circuit_breaker_tripped" in types
+    trip = [e for e in st["events"] if e["type"] == "circuit_breaker_tripped"]
+    assert "floating" in trip[-1]["detail"] and "total" in trip[-1]["detail"]
+
+
+def test_cap_protective_close_not_blocked_by_pause_or_stale(tmp_path):
+    # Same combined breach, but paused AND stale tick: entries are gated,
+    # the cap's close must still go through.
+    m, b, st = make_mgr(tmp_path)
+    arm_sell(m)
+    b.set_price(3661.0)
+    m.tick()
+    st["daily_pnl_usd"] = -10.0
+    st["paused"] = True
+    b.set_tick_age(60.0)                       # > MAX_TICK_AGE_S
+    b.set_price(3677.0)
+    m.tick()
+    assert st["paper_positions"] == []
+    assert st["circuit_breaker"] is True
+
+
+def test_cap_no_double_trip_once_breaker_is_on(tmp_path):
+    m, b, st = make_mgr(tmp_path)
+    st["circuit_breaker"] = True
+    st["daily_pnl_usd"] = -40.0
+    m.tick()
+    assert [e for e in st["events"]
+            if e["type"] == "circuit_breaker_tripped"] == []

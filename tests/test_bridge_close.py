@@ -213,3 +213,41 @@ def test_http_close_still_blocked_by_dry_run_gate(bridge):
         code, body = _post(addr, "/close", {"ticket": TICKET, "volume": 0.03})
     assert code == 403, body
     assert fake.sent == []
+
+
+# ----------------------- bidirectional /close over HTTP + partial volume (item 2)
+def test_http_close_long_position_closes_with_sell_at_bid(bridge):
+    """Long -> SELL at the BID, position=ticket, opposite deal type."""
+    fake = _live(bridge, FakeMT5(positions=[_position(bridge.POSITION_TYPE_BUY)]))
+    with _served(bridge) as addr:
+        code, body = _post(addr, "/close", {"ticket": TICKET, "volume": 0.03})
+    assert code == 200, body
+    assert body["side"] == "SELL"
+    assert len(fake.sent) == 1
+    deal = fake.sent[0]
+    assert deal["type"] == FakeMT5.ORDER_TYPE_SELL
+    assert deal["price"] == pytest.approx(BID)
+    assert deal["position"] == TICKET
+
+
+def test_http_close_short_position_partial_volume(bridge):
+    """Partial close: only the requested volume is sent; position not reversed."""
+    fake = _live(bridge, FakeMT5(positions=[_position(bridge.POSITION_TYPE_SELL, 0.03)]))
+    with _served(bridge) as addr:
+        code, body = _post(addr, "/close", {"ticket": TICKET, "volume": 0.01})
+    assert code == 200, body
+    assert body["volume"] == pytest.approx(0.01)
+    deal = fake.sent[0]
+    assert deal["volume"] == pytest.approx(0.01)
+    assert deal["type"] == FakeMT5.ORDER_TYPE_BUY and deal["price"] == pytest.approx(ASK)
+    assert deal["position"] == TICKET
+
+
+def test_http_close_long_partial_volume(bridge):
+    fake = _live(bridge, FakeMT5(positions=[_position(bridge.POSITION_TYPE_BUY, 0.03)]))
+    with _served(bridge) as addr:
+        code, body = _post(addr, "/close", {"ticket": TICKET, "volume": 0.02})
+    assert code == 200, body
+    deal = fake.sent[0]
+    assert deal["volume"] == pytest.approx(0.02)
+    assert deal["type"] == FakeMT5.ORDER_TYPE_SELL and deal["price"] == pytest.approx(BID)
